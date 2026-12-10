@@ -21,6 +21,7 @@ const seededRandom = (seed: number) => {
 
 export function initSpaceScene(root: HTMLElement) {
   const canvas = root.querySelector<HTMLCanvasElement>('[data-space-canvas]');
+  const sky = root.querySelector<HTMLElement>('[data-space-image]');
   if (!canvas) return { destroy() {} };
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
@@ -92,8 +93,8 @@ export function initSpaceScene(root: HTMLElement) {
     return points;
   };
 
-  const starsFar = makeStars(mobile ? 820 : 2300, 78, .14, .86);
-  const starsNear = makeStars(mobile ? 200 : 560, 42, .12, .72);
+  const starsFar = makeStars(mobile ? 450 : 1250, 78, .14, .69);
+  const starsNear = makeStars(mobile ? 150 : 420, 42, .12, .65);
 
   const makeNebula = (count: number, color: number, center: THREE.Vector3, spread: THREE.Vector3, size: number, opacity: number) => {
     const positions = new Float32Array(count * 3);
@@ -122,20 +123,29 @@ export function initSpaceScene(root: HTMLElement) {
   const nebulaBlue = makeNebula(mobile ? 280 : 900, 0x2d9cd0, new THREE.Vector3(6, 3, -28), new THREE.Vector3(12, 5, 9), mobile ? .21 : .16, .18);
   const nebulaViolet = makeNebula(mobile ? 180 : 620, 0x6c3f86, new THREE.Vector3(-11, -3, -34), new THREE.Vector3(10, 6, 8), mobile ? .19 : .14, .14);
 
+  const planetRadius = 3.45;
+  const sunlight = new THREE.Vector3(-.65, .74, .58).normalize();
+  const viewLight = new THREE.Vector3();
+  const planetSystem = new THREE.Group();
+  planetSystem.position.set(mobile ? 6.25 : 8.0, mobile ? 3.4 : 5.55, -18.2);
+  planetSystem.rotation.set(.43, -.12, -.33);
+  scene.add(planetSystem);
+
+  const sphereVertexShader = `
+    varying vec3 vNormal;
+    varying vec3 vPosition;
+    varying vec3 vViewPosition;
+    void main() {
+      vNormal = normalize(normalMatrix * normal);
+      vPosition = position;
+      vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+      vViewPosition = viewPosition.xyz;
+      gl_Position = projectionMatrix * viewPosition;
+    }
+  `;
   const planetMaterial = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uLight: { value: new THREE.Vector3(-.8, .55, 1).normalize() } },
-    vertexShader: `
-      varying vec3 vNormal;
-      varying vec3 vPosition;
-      varying vec3 vViewPosition;
-      void main() {
-        vNormal = normalize(normalMatrix * normal);
-        vPosition = position;
-        vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
-        vViewPosition = viewPosition.xyz;
-        gl_Position = projectionMatrix * viewPosition;
-      }
-    `,
+    uniforms: { uTime: { value: 0 }, uLight: { value: viewLight } },
+    vertexShader: sphereVertexShader,
     fragmentShader: `
       uniform float uTime;
       uniform vec3 uLight;
@@ -151,9 +161,9 @@ export function initSpaceScene(root: HTMLElement) {
         vec3 drift = vec3(uTime * .008, terrain * 1.9, 0.0);
         float weather = fbm(surface * vec3(1.2, 2.5, 1.2) + drift);
         float bands = .5 + .5 * sin(vPosition.y * 8.4 + weather * 7.5);
-        float clouds = smoothstep(.39, .72, weather * .83 + bands * .24);
-        vec3 color = mix(vec3(.014, .052, .105), vec3(.08, .29, .41), smoothstep(.17, .72, terrain));
-        color = mix(color, vec3(.64, .77, .86), clouds * .55);
+        float clouds = smoothstep(.37, .69, weather * .78 + bands * .30);
+        vec3 color = mix(vec3(.047, .096, .16), vec3(.30, .48, .55), smoothstep(.12, .79, terrain));
+        color = mix(color, vec3(.72, .74, .69), clouds * .63);
 
         vec3 normal = normalize(vNormal);
         float sun = dot(normal, uLight);
@@ -165,26 +175,15 @@ export function initSpaceScene(root: HTMLElement) {
       }
     `,
   });
-  const planet = new THREE.Mesh(new THREE.SphereGeometry(3.45, mobile ? 40 : 72, mobile ? 28 : 48), planetMaterial);
-  planet.position.set(mobile ? 6.4 : 10.1, .65, -17.4);
-  planet.rotation.z = -.21;
-  scene.add(planet);
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(planetRadius, mobile ? 40 : 72, mobile ? 28 : 48), planetMaterial);
+  planetSystem.add(planet);
 
   const atmosphere = new THREE.Mesh(
     new THREE.SphereGeometry(3.63, mobile ? 36 : 64, mobile ? 24 : 42),
     new THREE.ShaderMaterial({
       transparent: true, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false,
       uniforms: { uLight: planetMaterial.uniforms.uLight },
-      vertexShader: `
-        varying vec3 vNormal;
-        varying vec3 vViewPosition;
-        void main() {
-          vNormal = normalize(normalMatrix * normal);
-          vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
-          vViewPosition = viewPosition.xyz;
-          gl_Position = projectionMatrix * viewPosition;
-        }
-      `,
+      vertexShader: sphereVertexShader,
       fragmentShader: `
         uniform vec3 uLight;
         varying vec3 vNormal;
@@ -199,19 +198,73 @@ export function initSpaceScene(root: HTMLElement) {
       `,
     }),
   );
-  atmosphere.position.copy(planet.position); scene.add(atmosphere);
+  planetSystem.add(atmosphere);
+
+  const ringInner = 4.08;
+  const ringOuter = 6.9;
+  const rings = new THREE.Mesh(new THREE.RingGeometry(ringInner, ringOuter, mobile ? 104 : 192), new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uLight: { value: sunlight },
+      uPlanetRadius: { value: planetRadius },
+      uInnerRadius: { value: ringInner },
+      uOuterRadius: { value: ringOuter },
+    },
+    vertexShader: `
+      varying vec3 vRelativePosition;
+      varying vec3 vRingNormal;
+      varying float vRadius;
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vRelativePosition = worldPosition.xyz - modelMatrix[3].xyz;
+        vRingNormal = normalize(mat3(modelMatrix) * normal);
+        vRadius = length(position.xy);
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uLight;
+      uniform float uPlanetRadius;
+      uniform float uInnerRadius;
+      uniform float uOuterRadius;
+      varying vec3 vRelativePosition;
+      varying vec3 vRingNormal;
+      varying float vRadius;
+      void main() {
+        float t = clamp((vRadius - uInnerRadius) / (uOuterRadius - uInnerRadius), 0.0, 1.0);
+        float sampleWidth = max(fwidth(t), .0006);
+        float edge = smoothstep(0.0, .075, t) * (1.0 - smoothstep(.91, 1.0, t));
+        float division = smoothstep(.61 - sampleWidth, .62 + sampleWidth, t)
+                         * (1.0 - smoothstep(.68 - sampleWidth, .69 + sampleWidth, t));
+        float broad = .5 + .5 * sin(t * 48.0 + .58 * sin(t * 93.0));
+        float fine = sin(t * 534.0) * (1.0 - smoothstep(.001, .008, sampleWidth));
+        float density = (.35 + .28 * broad + .075 * fine) * edge * (1.0 - .98 * division);
+        vec3 color = mix(vec3(.44, .56, .66), vec3(.88, .76, .59), smoothstep(.05, .53, t));
+        color = mix(color, vec3(.78, .83, .83), broad * .32);
+
+        // The sphere blocks sunlight on its far side; its depth also hides the rear ring arc.
+        float lightSide = dot(vRelativePosition, uLight);
+        vec3 lightRayOffset = vRelativePosition - uLight * lightSide;
+        float umbra = (1.0 - step(0.0, lightSide)) *
+          (1.0 - smoothstep(uPlanetRadius - .09, uPlanetRadius + .21, length(lightRayOffset)));
+        float light = .42 + .58 * abs(dot(normalize(vRingNormal), uLight));
+        gl_FragColor = vec4(color * light * (1.0 - .91 * umbra), density);
+      }
+    `,
+  }));
+  rings.rotation.x = -Math.PI / 2;
+  rings.renderOrder = 1;
+  planetSystem.add(rings);
 
   const moonMaterial = new THREE.MeshStandardMaterial({ color: 0x626a73, roughness: .95, metalness: 0 });
   const moon = new THREE.Mesh(new THREE.IcosahedronGeometry(.72, mobile ? 2 : 4), moonMaterial);
   moon.position.set(-5.5, 2.8, -13.2); scene.add(moon);
   scene.add(new THREE.AmbientLight(0x39536e, .48));
-  const sun = new THREE.DirectionalLight(0xd9f2ff, 3.2); sun.position.set(-9, 7, 12); scene.add(sun);
-
-  const orbitMaterial = new THREE.MeshBasicMaterial({ color: 0x7ad7ff, transparent: true, opacity: .12, blending: THREE.AdditiveBlending, depthWrite: false });
-  const orbit = new THREE.Mesh(new THREE.TorusGeometry(9.2, .008, 6, mobile ? 100 : 220), orbitMaterial);
-  orbit.rotation.set(1.24, .2, -.28); orbit.position.set(2, 0, -18); scene.add(orbit);
-  const orbitInner = new THREE.Mesh(new THREE.TorusGeometry(5.5, .006, 5, mobile ? 80 : 180), orbitMaterial.clone());
-  orbitInner.rotation.set(1.05, -.4, .1); orbitInner.position.set(1, 0, -16); scene.add(orbitInner);
+  const sun = new THREE.DirectionalLight(0xd9f2ff, 3.2);
+  sun.position.copy(sunlight).multiplyScalar(20);
+  scene.add(sun);
 
   const orbitCenter = new THREE.Vector3(1.2, -.2, -17.2);
   const orbitPosition = new THREE.Vector3();
@@ -269,15 +322,21 @@ export function initSpaceScene(root: HTMLElement) {
       orbitCenter.z,
     );
     cameraRig.position.copy(orbitPosition);
-    camera.rotation.set(0, 0, 0);
     camera.lookAt(orbitLook);
+    camera.updateWorldMatrix(true, false);
+    viewLight.copy(sunlight).transformDirection(camera.matrixWorldInverse);
+
+    if (sky) {
+      const x = Math.sin(orbitAngle) * (mobile ? 13 : 30);
+      const y = (1 - Math.cos(orbitAngle)) * 10;
+      sky.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    }
 
     starsFar.rotation.y = elapsed * .006; starsNear.rotation.y = -elapsed * .009;
     nebulaBlue.rotation.z = elapsed * .002; nebulaViolet.rotation.z = -elapsed * .0015;
-    planet.rotation.y = elapsed * .022; atmosphere.rotation.y = planet.rotation.y;
+    planet.rotation.y = elapsed * .021;
     moon.position.x = -5.5 + Math.cos(elapsed * .08) * .7; moon.position.z = -13.2 + Math.sin(elapsed * .08) * .7;
     planetMaterial.uniforms.uTime.value = elapsed;
-    orbit.rotation.z += delta * .006; orbitInner.rotation.z -= delta * .008;
 
     nextMeteor -= delta;
     if (nextMeteor <= 0) { spawnMeteor(); nextMeteor = 6 + random() * 8; }
@@ -315,6 +374,7 @@ export function initSpaceScene(root: HTMLElement) {
       removeEventListener('scroll', updateScroll); removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', visibility);
       canvas.removeEventListener('webglcontextlost', onContextLost); canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      sky?.style.removeProperty('transform');
       disposeScene(); starSprite.dispose(); renderer.dispose();
     },
   };
