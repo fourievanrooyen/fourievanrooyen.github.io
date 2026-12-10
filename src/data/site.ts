@@ -247,20 +247,21 @@ export const archiveProjects: ArchiveProject[] = [
 ];
 
 export const capabilityGroups = [
-  { title: 'Engineering & Design', items: ['SolidWorks', 'CATIA', 'CREO', 'ANSYS CFD / FEA', 'GD&T · ASME Y14.5', 'Systems engineering', 'Aerodynamic analysis'] },
-  { title: 'Programming & Simulation', items: ['MATLAB', 'Python', 'Delphi 10', 'Genesis physics engine', 'CUDA workflows', 'Git / GitHub', 'Jira'] },
-  { title: 'Manufacturing & Test', items: ['CNC mill & lathe', 'FDM / FFF printing', 'Resin printing', 'Waterjet cutting', 'Laser engraving', 'Composites', 'Wind-tunnel testing'] },
+  { title: 'Engineering & Design', items: ['SolidWorks', 'CATIA', 'CREO', 'ANSYS CFD / FEA', 'GD&T · ASME Y14.5-2018', 'Systems engineering', 'Aerodynamic analysis'] },
+  { title: 'Programming & Simulation', items: ['MATLAB', 'Python', 'Delphi 10', 'Genesis physics engine', 'CUDA workflows', 'Git / GitHub', 'Jira', 'LabVIEW', 'NI MAX'] },
+  { title: 'Manufacturing & Test', items: ['CNC mill & lathe', 'FDM / FFF printing', 'SLA resin printing', 'Waterjet cutting', 'Laser engraving', 'Composites', 'Wind-tunnel testing'] },
   { title: 'Team & Delivery', items: ['Technical leadership', 'Project management', 'Technical writing', 'Cross-team collaboration', 'Design reviews', 'Mentoring & training'] },
 ];
 
 export const experiences: Experience[] = [
   {
     role: 'Mechanical Engineer I, Tactical Radars and Effectors', organization: 'Raytheon (RTX)', location: 'Tucson, AZ', dates: 'June 2026 — Present',
-    summary: 'Support mechanical design and integration of the aft-section assembly for the Coyote counter-UAS effector platform — jet engine interface, fuel bladder assembly, and metal container structure.',
+    summary: 'Own mechanical hardware through design, qualification, and production, with work spanning CAD release, hardware testing, and prototyping.',
     bullets: [
-      'Support mechanical design and integration of the aft-section assembly for the Coyote counter-UAS effector platform, including the jet engine interface, fuel bladder assembly, and metal container structure.',
-      'Develop and revise CAD models and technical drawings per GD&T (ASME Y14.5-2018) standards for jet engine mounting, fuel bladder, and metal container hardware to support manufacturability and tolerance stack-up.',
-      'Collaborate with cross-functional engineering teams across structures, integration, and manufacturing to support design reviews and production readiness on the Tactical Radars and Effectors program.',
+      'Develop and release Creo models, engineering drawings, and design documentation under configuration control.',
+      'Configure and operate test equipment for hardware verification and qualification. Analyze results, investigate anomalies, and support corrective actions.',
+      'Design and fabricate prototypes, tooling, and test-support hardware using additive manufacturing.',
+      'Coordinate with manufacturing, quality, and integration teams on design changes, hardware documentation, and production issues.',
     ],
   },
   {
@@ -300,7 +301,7 @@ export const education = {
   degree: 'B.S. Aerospace Engineering',
   minor: 'Minor in Mechanical Engineering',
   date: 'May 2026',
-  honors: "Dean's List · Fall 2025",
+  honors: "Dean's List · Fall 2025, Spring 2026",
 };
 
 const validateSiteData = () => {
