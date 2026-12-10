@@ -51,7 +51,6 @@ export function initSpaceScene(root: HTMLElement) {
   scene.add(cameraRig);
 
   renderer.setClearColor(0x02050b, 0);
-  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.15 : 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
@@ -251,7 +250,9 @@ export function initSpaceScene(root: HTMLElement) {
     const max = document.documentElement.scrollHeight - innerHeight;
     scrollTarget = max > 0 ? THREE.MathUtils.clamp(scrollY / max, 0, 1) : 0;
   };
-  updateScroll(); addEventListener('scroll', updateScroll, { passive: true });
+  updateScroll();
+  scrollSmooth = scrollTarget;
+  addEventListener('scroll', updateScroll, { passive: true });
 
   const meteors: Meteor[] = [];
   let nextMeteor = 4 + random() * 4;
@@ -269,8 +270,12 @@ export function initSpaceScene(root: HTMLElement) {
   const resize = () => {
     width = innerWidth; height = innerHeight;
     camera.aspect = width / Math.max(1, height); camera.updateProjectionMatrix();
+    const pixelBudget = Math.sqrt(2_000_000 / Math.max(1, width * height));
+    const ratio = Math.min(devicePixelRatio, mobile ? 1 : 1.35, pixelBudget);
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
     nebula.resize(width, height);
+    updateScroll();
   };
   resize(); addEventListener('resize', resize, { passive: true });
 
@@ -280,10 +285,16 @@ export function initSpaceScene(root: HTMLElement) {
   let elapsed = 0;
   const tick = (now: number) => {
     frameId = requestAnimationFrame(tick);
-    if (!running || (mobile && now - last < 30)) return;
-    const delta = Math.min(.05, (now - last) / 1000); last = now;
+    if (!running) return;
+    const frameSeconds = (now - last) / 1000;
+    const scrollError = scrollTarget - scrollSmooth;
+    const orbiting = Math.abs(scrollError) > .00008;
+    // Render on every display frame during the orbit; ambient motion can update more slowly.
+    if (!orbiting && frameSeconds < .030) return;
+    const delta = Math.min(.05, frameSeconds);
+    last = now;
     elapsed += delta;
-    scrollSmooth += (scrollTarget - scrollSmooth) * (1 - Math.exp(-delta * 3.2));
+    scrollSmooth = orbiting ? scrollSmooth + scrollError * (1 - Math.exp(-frameSeconds * 10)) : scrollTarget;
 
     const orbitAngle = scrollSmooth * Math.PI * 2;
     orbitPosition.set(
