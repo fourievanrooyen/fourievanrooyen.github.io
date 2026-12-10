@@ -56,46 +56,6 @@ export function initSpaceScene(root: HTMLElement) {
   renderer.toneMappingExposure = 1.08;
   const nebula = createNebula(scene, renderer, mobile);
 
-  const spriteSize = 32;
-  const spritePixels = new Uint8Array(spriteSize * spriteSize * 4);
-  for (let y = 0; y < spriteSize; y += 1) {
-    for (let x = 0; x < spriteSize; x += 1) {
-      const radius = Math.hypot((x + .5) / spriteSize * 2 - 1, (y + .5) / spriteSize * 2 - 1);
-      const offset = (y * spriteSize + x) * 4;
-      spritePixels.set([255, 255, 255, Math.round(255 * Math.max(0, 1 - radius) ** 1.8)], offset);
-    }
-  }
-  const starSprite = new THREE.DataTexture(spritePixels, spriteSize, spriteSize);
-  starSprite.magFilter = THREE.LinearFilter;
-  starSprite.minFilter = THREE.LinearFilter;
-  starSprite.needsUpdate = true;
-
-  const makeStars = (count: number, radius: number, size: number, opacity: number) => {
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    const palette = [new THREE.Color(0xeaf7ff), new THREE.Color(0x9edfff), new THREE.Color(0xfff0d2), new THREE.Color(0xffb37d)];
-    for (let index = 0; index < count; index += 1) {
-      const theta = random() * Math.PI * 2;
-      const phi = Math.acos(2 * random() - 1);
-      const distance = radius * (0.58 + random() * 0.42);
-      positions[index * 3] = distance * Math.sin(phi) * Math.cos(theta);
-      positions[index * 3 + 1] = distance * Math.cos(phi) * 0.62;
-      positions[index * 3 + 2] = distance * Math.sin(phi) * Math.sin(theta) - 24;
-      const color = palette[Math.floor(random() * palette.length)].clone().multiplyScalar(0.72 + random() * 0.5);
-      colors[index * 3] = color.r; colors[index * 3 + 1] = color.g; colors[index * 3 + 2] = color.b;
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const material = new THREE.PointsMaterial({ map: starSprite, size, sizeAttenuation: true, transparent: true, opacity, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false });
-    const points = new THREE.Points(geometry, material);
-    scene.add(points);
-    return points;
-  };
-
-  const starsFar = makeStars(mobile ? 450 : 1250, 78, .14, .69);
-  const starsNear = makeStars(mobile ? 150 : 420, 42, .12, .65);
-
   const planetRadius = 3.45;
   const sunlight = new THREE.Vector3(-.65, .74, .58).normalize();
   const viewLight = new THREE.Vector3();
@@ -312,7 +272,6 @@ export function initSpaceScene(root: HTMLElement) {
     camera.updateWorldMatrix(true, false);
     viewLight.copy(sunlight).transformDirection(camera.matrixWorldInverse);
 
-    starsFar.rotation.y = elapsed * .006; starsNear.rotation.y = -elapsed * .009;
     planet.rotation.y = elapsed * .021;
     moon.position.x = -5.5 + Math.cos(elapsed * .08) * .7; moon.position.z = -13.2 + Math.sin(elapsed * .08) * .7;
     planetMaterial.uniforms.uTime.value = elapsed;
@@ -325,7 +284,7 @@ export function initSpaceScene(root: HTMLElement) {
       meteor.line.material.opacity = .85 * Math.max(0, 1 - meteor.age / meteor.life);
       if (meteor.age >= meteor.life) { scene.remove(meteor.line); meteor.line.geometry.dispose(); meteor.line.material.dispose(); meteors.splice(index, 1); }
     }
-    nebula.render(orbitAngle);
+    nebula.render(scrollSmooth);
     renderer.render(scene, camera);
   };
 
@@ -361,7 +320,7 @@ export function initSpaceScene(root: HTMLElement) {
       document.removeEventListener('visibilitychange', visibility);
       canvas.removeEventListener('webglcontextlost', onContextLost); canvas.removeEventListener('webglcontextrestored', onContextRestored);
       nebula.dispose();
-      disposeScene(); starSprite.dispose(); renderer.dispose();
+      disposeScene(); renderer.dispose();
     },
   };
 }
