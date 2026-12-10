@@ -137,6 +137,7 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
     magFilter: THREE.LinearFilter,
   });
   const origin = new THREE.Vector2();
+  const starTravel = new THREE.Vector2();
   const view = new THREE.Vector2();
   const geometry = new THREE.PlaneGeometry(2, 2);
   const volumeMaterial = new THREE.ShaderMaterial({
@@ -180,11 +181,11 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
   const skyMaterial = new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
-    uniforms: { uGas: { value: target.texture }, uOrigin: { value: origin }, uView: { value: view } },
+    uniforms: { uGas: { value: target.texture }, uStarTravel: { value: starTravel }, uView: { value: view } },
     vertexShader,
     fragmentShader: /* glsl */`
       uniform sampler2D uGas;
-      uniform vec2 uOrigin;
+      uniform vec2 uStarTravel;
       uniform vec2 uView;
       varying vec2 vUv;
 
@@ -212,9 +213,9 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
       void main() {
         vec4 gas = texture2D(uGas, vUv);
         vec2 p = (vUv * 2.0 - 1.0) * uView;
-        vec3 farStars = stars(p * 1.39 + uOrigin * .29, 62.0, .53) * mix(.24, .94, gas.a);
-        vec3 nearStars = stars(p * .82 + uOrigin * .96 + 19.5, 36.0, .53);
-        vec3 brightStars = stars(p + uOrigin * .67 + 43.0, 9.0, .71);
+        vec3 farStars = stars(p * 1.39 + uStarTravel * .61, 62.0, .53) * mix(.24, .94, gas.a);
+        vec3 nearStars = stars(p * .82 + uStarTravel * .87 + 19.5, 36.0, .53);
+        vec3 brightStars = stars(p + uStarTravel * .74 + 43.0, 9.0, .71);
         gl_FragColor = vec4(gas.rgb + farStars + nearStars + brightStars, 1.0);
       }
     `,
@@ -234,7 +235,10 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
       target.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
       dirty = true;
     },
-    render(angle: number) {
+    render(scrollProgress: number) {
+      const angle = scrollProgress * Math.PI * 2;
+      // Keep every star layer tracking scroll, even when the gas turns on its orbit.
+      starTravel.set(scrollProgress * 1.4, scrollProgress * .24 + .035 * Math.sin(angle));
       origin.set(.32 * Math.sin(angle) + (mobile ? .32 : .06),
         .13 * Math.sin(angle * 2) + .09 * (Math.cos(angle) - 1));
       if (!dirty && lastOrigin.distanceToSquared(origin) < 1e-8) return;
