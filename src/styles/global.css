@@ -38,19 +38,6 @@ body {
   text-rendering: optimizeLegibility;
   overflow-x: hidden;
 }
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -3;
-  pointer-events: none;
-  background-image:
-    radial-gradient(circle, rgba(255,255,255,.78) 0 1px, transparent 1.3px),
-    radial-gradient(circle, rgba(122,215,255,.5) 0 1px, transparent 1.2px);
-  background-size: 83px 83px, 131px 131px;
-  background-position: 0 0, 41px 27px;
-  opacity: .22;
-}
 ::selection { background: rgba(244, 163, 64, .28); color: var(--white); }
 a { color: inherit; }
 img { max-width: 100%; }
