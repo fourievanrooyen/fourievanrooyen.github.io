@@ -1,5 +1,6 @@
 <div id="space-scene" class="space-scene" aria-hidden="true">
-  <div class="space-fallback"><span></span><i></i></div>
+  <div class="space-image" data-space-image></div>
+  <div class="space-fallback"><span></span></div>
   <canvas data-space-canvas></canvas>
 </div>
 
@@ -39,18 +40,69 @@
 </script>
 
 <style>
-  .space-scene { position: fixed; z-index: 0; inset: 0; overflow: hidden; pointer-events: none; background: #02050b; }
+  .space-scene {
+    position: fixed;
+    z-index: 0;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: #02050b;
+  }
+  .space-image {
+    position: absolute;
+    inset: -7%;
+    background: url('/images/stellar-backdrop.webp') 65% center / cover no-repeat;
+    opacity: .69;
+  }
+  .space-scene::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(90deg, rgba(2,5,11,.87), rgba(2,5,11,.66) 42%, rgba(2,5,11,.24) 74%, rgba(2,5,11,.12)),
+      linear-gradient(180deg, rgba(2,5,11,.71), transparent 25%, transparent 62%, rgba(2,5,11,.68));
+  }
   .space-scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.2s ease; }
   .space-scene.is-ready canvas { opacity: .95; }
-  .space-fallback { position: absolute; inset: -8%; background:
-    radial-gradient(ellipse at 78% 24%, rgba(37,112,155,.28), transparent 26%),
-    radial-gradient(ellipse at 22% 64%, rgba(76,47,109,.18), transparent 30%),
-    radial-gradient(circle at 74% 70%, rgba(244,163,64,.09), transparent 16%); }
-  .space-fallback::before, .space-fallback::after { content: ''; position: absolute; border-radius: 50%; border: 1px solid rgba(122,215,255,.11); transform: rotate(-18deg); }
-  .space-fallback::before { width: 50vmax; height: 20vmax; right: -22vmax; top: 7vh; box-shadow: 0 0 80px rgba(122,215,255,.04); }
-  .space-fallback::after { width: 36vmax; height: 15vmax; left: -18vmax; bottom: 12vh; border-color: rgba(244,163,64,.1); }
-  .space-fallback span { position: absolute; width: min(45vmin, 460px); aspect-ratio: 1; right: -11vmin; top: 8vh; border-radius: 50%; background: radial-gradient(circle at 31% 27%, #6b8fac 0 3%, #25465e 22%, #0c1f32 58%, #040914 72%); box-shadow: inset -50px -40px 90px #010208, -16px -10px 48px rgba(122,215,255,.08), 0 0 0 1px rgba(122,215,255,.12); opacity: .6; }
-  .space-fallback i { position: absolute; width: 20vmin; aspect-ratio: 1; left: 5vw; bottom: 8vh; border-radius: 50%; background: radial-gradient(circle at 32% 30%, #9d9588, #393d45 52%, #080b11 72%); opacity: .25; }
-  html[data-motion='reduced'] .space-scene canvas { display: none; }
-  @media (max-width: 720px) { .space-fallback span { right: -25vmin; top: 14vh; opacity: .45; } }
+  .space-fallback {
+    --planet-radius: min(18.5vmin, 210px);
+    position: absolute;
+    width: calc(2 * var(--planet-radius));
+    aspect-ratio: 1;
+    right: 20%;
+    top: 7%;
+    transition: opacity 1.2s ease;
+  }
+  .space-scene.is-ready .space-fallback { opacity: 0; }
+  .space-fallback::before, .space-fallback::after {
+    content: '';
+    position: absolute;
+    inset: 18% -51%;
+    transform: rotate(22deg);
+    background: radial-gradient(ellipse closest-side,
+      transparent 59%, rgba(159,188,200,.11) 64%, rgba(220,194,159,.33) 72%,
+      rgba(180,154,128,.42) 78%, transparent 81% 84%, rgba(201,180,156,.35) 88%,
+      rgba(126,160,177,.23) 95%, transparent 99%);
+  }
+  .space-fallback span {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle at 29% 25%, #7d9fb5, #25485a 33%, #0a1b2d 56%, #040914 74%);
+    box-shadow: inset -32px -30px 55px #010208, inset 1px 2px 9px rgba(159,227,255,.34), -5px -8px 34px rgba(88,177,226,.19);
+  }
+  .space-fallback::after {
+    z-index: 2;
+    clip-path: inset(50% 0 0);
+    mask-image: radial-gradient(circle, #000 calc(var(--planet-radius) - 1px), transparent calc(var(--planet-radius) + 1px));
+  }
+  :global(html[data-motion='reduced']) .space-scene canvas { display: none; }
+  :global(html[data-motion='reduced']) .space-fallback { transition: none; }
+  :global(html[data-motion='reduced'] .hero-orbit-hint) { display: none; }
+  @media (max-width: 720px) {
+    .space-image { background-position: 66% center; opacity: .52; }
+    .space-scene::after { background: linear-gradient(180deg, rgba(2,5,11,.78), rgba(2,5,11,.65) 45%, rgba(2,5,11,.76)); }
+    .space-fallback { --planet-radius: 24vmin; right: -8%; top: 13%; }
+  }
 </style>
