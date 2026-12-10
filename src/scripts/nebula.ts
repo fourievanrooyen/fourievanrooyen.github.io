@@ -8,11 +8,16 @@ const vertexShader = /* glsl */`
   }
 `;
 
-function makeVolume() {
+const layerCount = 8;
+
+function makeVolumeLayers() {
   const width = 144;
   const height = 96;
-  const depth = 64;
-  const data = new Uint8Array(width * height * depth * 4);
+  const slicesPerLayer = 8;
+  const depth = layerCount * slicesPerLayer;
+  const channelsPerLayer = width * height * 4;
+  const data = new Uint8Array(channelsPerLayer * layerCount);
+  const integrated = new Float32Array(channelsPerLayer);
   const noiseGrid = new Float32Array(64 ** 3);
   let seed = 19771118;
   for (let i = 0; i < noiseGrid.length; i += 1) {
@@ -38,6 +43,7 @@ function makeVolume() {
   };
   const gaussian = (value: number) => Math.exp(-value * value);
   const toByte = (value: number) => Math.round(255 * THREE.MathUtils.clamp(value, 0, 1));
+  const smoothstep = THREE.MathUtils.smoothstep;
 
   for (let iz = 0; iz < depth; iz += 1) {
     const z = (iz + .5) / depth * 2 - 1;
@@ -78,16 +84,44 @@ function makeVolume() {
         const darkStreaks = bank * THREE.MathUtils.smoothstep(.72 * seams + .28 * wisps, .48, .69);
         const rim = gaussian((radius - .83 - swell * .40) / .14) * (.14 + filaments * .34);
         const shadow = Math.max(darkStreaks, wall * front * Math.max(0, .6 * (folds - .5)));
-        const offset = ((iz * height + iy) * width + ix) * 4;
-        data[offset] = toByte((outerCloud + .75 * sheet) * fade);
-        data[offset + 1] = toByte(blue * fade);
-        data[offset + 2] = toByte((rim + litEdge + .76 * tendrils) * fade);
-        data[offset + 3] = toByte(shadow * fade);
+        const offset = (iy * width + ix) * 4;
+
+        // Integrate each slab once. RGB stores its light, and alpha stores its extinction.
+        const boundary = 1 - smoothstep(Math.max(Math.abs(x) / 2.65, Math.abs(y) / 1.72), .88, 1);
+        const step = boundary / depth;
+        const dust = Math.min(1, (outerCloud + .75 * sheet) * fade);
+        const gas = Math.min(1, blue * fade);
+        const ridge = Math.min(1, (rim + litEdge + .76 * tendrils) * fade);
+        const soot = Math.min(1, shadow * fade);
+        const remaining = 1 - integrated[offset + 3];
+        const copper = dust * (1 - .82 * soot) * 5.7;
+        const copperTone = smoothstep(x, -.5, 1.4);
+        const cool = gas * 3.2;
+        const coolTone = Math.min(1, gas * 1.35);
+        const glow = ridge * ridge * 10;
+        const glowTone = smoothstep(x, -.17, 1.25);
+        integrated[offset] += remaining * step *
+          (copper * (.88 - .03 * copperTone) + cool * (.20 + .34 * coolTone) + glow * (1 - .08 * glowTone));
+        integrated[offset + 1] += remaining * step *
+          (copper * (.48 - .15 * copperTone) + cool * (.33 + .42 * coolTone) + glow * (.71 - .18 * glowTone));
+        integrated[offset + 2] += remaining * step *
+          (copper * .20 + cool * (.63 + .37 * coolTone) + glow * (.38 + .10 * glowTone));
+        integrated[offset + 3] += remaining * (1 - Math.exp(-(dust * 4.65 + gas * .38 + soot * 7) * step));
       }
+    }
+    if ((iz + 1) % slicesPerLayer === 0) {
+      const destination = Math.floor(iz / slicesPerLayer) * channelsPerLayer;
+      for (let i = 0; i < channelsPerLayer; i += 4) {
+        data[destination + i] = toByte(Math.sqrt(integrated[i] * .5));
+        data[destination + i + 1] = toByte(Math.sqrt(integrated[i + 1] * .5));
+        data[destination + i + 2] = toByte(Math.sqrt(integrated[i + 2] * .5));
+        data[destination + i + 3] = toByte(integrated[i + 3]);
+      }
+      integrated.fill(0);
     }
   }
 
-  const volume = new THREE.Data3DTexture(data, width, height, depth);
+  const volume = new THREE.DataArrayTexture(data, width, height, layerCount);
   volume.format = THREE.RGBAFormat;
   volume.minFilter = THREE.LinearFilter;
   volume.magFilter = THREE.LinearFilter;
@@ -96,7 +130,7 @@ function makeVolume() {
 }
 
 export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, mobile: boolean) {
-  const volume = makeVolume();
+  const volume = makeVolumeLayers();
   const target = new THREE.WebGLRenderTarget(1, 1, {
     depthBuffer: false,
     minFilter: THREE.LinearFilter,
@@ -109,12 +143,12 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
     glslVersion: THREE.GLSL3,
     depthTest: false,
     depthWrite: false,
-    defines: { SAMPLE_COUNT: mobile ? 30 : 46 },
+    defines: { LAYER_COUNT: layerCount },
     uniforms: { uVolume: { value: volume }, uOrigin: { value: origin }, uView: { value: view } },
     vertexShader,
     fragmentShader: /* glsl */`
-      precision highp sampler3D;
-      uniform sampler3D uVolume;
+      precision highp sampler2DArray;
+      uniform sampler2DArray uVolume;
       uniform vec2 uOrigin;
       uniform vec2 uView;
       varying vec2 vUv;
@@ -124,20 +158,13 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
         vec2 imagePlane = (vUv * 2.0 - 1.0) * uView;
         vec3 light = vec3(0.0);
         float transmittance = 1.0;
-        // Integrate emission and extinction along a perspective ray through the gas.
-        for (int i = 0; i < SAMPLE_COUNT; i++) {
-          float stepDepth = (float(i) + .5) / float(SAMPLE_COUNT);
+        // Reproject each pre-integrated depth slab along the current perspective ray.
+        for (int i = 0; i < LAYER_COUNT; i++) {
+          float stepDepth = (float(i) + .5) / float(LAYER_COUNT);
           vec2 xy = imagePlane * (.88 + .38 * stepDepth) + uOrigin * (1.0 - .57 * stepDepth);
-          vec3 samplePoint = vec3(xy / vec2(5.30, 3.44) + .5, stepDepth);
-          vec4 gas = texture(uVolume, samplePoint);
-          float boundary = 1.0 - smoothstep(.88, 1.0, max(abs(xy.x) / 2.65, abs(xy.y) / 1.72));
-          vec3 warm = mix(vec3(.88, .48, .20), vec3(.85, .33, .20), smoothstep(-.5, 1.4, xy.x));
-          vec3 cool = mix(vec3(.20, .33, .63), vec3(.54, .75, 1.0), min(1.0, gas.g * 1.35));
-          vec3 copper = warm * (1.0 - .82 * gas.a);
-          vec3 lightRim = mix(vec3(1.0, .71, .38), vec3(.92, .53, .48), smoothstep(-.17, 1.25, xy.x));
-          vec3 emission = copper * gas.r * 5.7 + cool * gas.g * 3.2 + lightRim * gas.b * gas.b * 10.0;
-          light += transmittance * emission * (boundary / float(SAMPLE_COUNT));
-          transmittance *= exp(-(gas.r * 4.65 + gas.g * .38 + gas.a * 7.0) * boundary / float(SAMPLE_COUNT));
+          vec4 slab = texture(uVolume, vec3(xy / vec2(5.30, 3.44) + .5, float(i)));
+          light += transmittance * 2.0 * slab.rgb * slab.rgb;
+          transmittance *= 1.0 - slab.a;
         }
         vec3 color = vec3(.018, .024, .050) + .78 * (1.0 - exp(-light));
         outputColor = vec4(color, transmittance);
@@ -203,18 +230,14 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
     resize(width: number, height: number) {
       const aspect = width / Math.max(1, height);
       view.set(THREE.MathUtils.clamp(aspect, .70, 2.04), 1);
-      const scale = Math.min(mobile ? .43 : .58, (mobile ? 420 : 720) / Math.max(1, width), 500 / Math.max(1, height));
+      const scale = Math.min(mobile ? .40 : .54, (mobile ? 360 : 560) / Math.max(1, width), 380 / Math.max(1, height));
       target.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
       dirty = true;
     },
     render(angle: number) {
-      const x = .32 * Math.sin(angle) + (mobile ? .32 : .06);
-      const y = .13 * Math.sin(angle * 2) + .09 * (Math.cos(angle) - 1);
-      if (!dirty && lastOrigin.distanceToSquared(origin.set(x, y)) < .000025) {
-        origin.copy(lastOrigin);
-        return;
-      }
-      origin.set(x, y);
+      origin.set(.32 * Math.sin(angle) + (mobile ? .32 : .06),
+        .13 * Math.sin(angle * 2) + .09 * (Math.cos(angle) - 1));
+      if (!dirty && lastOrigin.distanceToSquared(origin) < 1e-8) return;
       renderer.setRenderTarget(target);
       renderer.render(dustScene, screenCamera);
       renderer.setRenderTarget(null);
