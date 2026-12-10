@@ -55,6 +55,20 @@ export function initSpaceScene(root: HTMLElement) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
 
+  const spriteSize = 32;
+  const spritePixels = new Uint8Array(spriteSize * spriteSize * 4);
+  for (let y = 0; y < spriteSize; y += 1) {
+    for (let x = 0; x < spriteSize; x += 1) {
+      const radius = Math.hypot((x + .5) / spriteSize * 2 - 1, (y + .5) / spriteSize * 2 - 1);
+      const offset = (y * spriteSize + x) * 4;
+      spritePixels.set([255, 255, 255, Math.round(255 * Math.max(0, 1 - radius) ** 1.8)], offset);
+    }
+  }
+  const starSprite = new THREE.DataTexture(spritePixels, spriteSize, spriteSize);
+  starSprite.magFilter = THREE.LinearFilter;
+  starSprite.minFilter = THREE.LinearFilter;
+  starSprite.needsUpdate = true;
+
   const makeStars = (count: number, radius: number, size: number, opacity: number) => {
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
@@ -72,14 +86,14 @@ export function initSpaceScene(root: HTMLElement) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const material = new THREE.PointsMaterial({ size, sizeAttenuation: true, transparent: true, opacity, vertexColors: true, depthWrite: false });
+    const material = new THREE.PointsMaterial({ map: starSprite, size, sizeAttenuation: true, transparent: true, opacity, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false });
     const points = new THREE.Points(geometry, material);
     scene.add(points);
     return points;
   };
 
-  const starsFar = makeStars(mobile ? 1200 : 3600, 78, mobile ? 0.11 : 0.09, 0.84);
-  const starsNear = makeStars(mobile ? 360 : 900, 42, mobile ? 0.075 : 0.06, 0.58);
+  const starsFar = makeStars(mobile ? 820 : 2300, 78, .14, .86);
+  const starsNear = makeStars(mobile ? 200 : 560, 42, .12, .72);
 
   const makeNebula = (count: number, color: number, center: THREE.Vector3, spread: THREE.Vector3, size: number, opacity: number) => {
     const positions = new Float32Array(count * 3);
@@ -99,7 +113,7 @@ export function initSpaceScene(root: HTMLElement) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const material = new THREE.PointsMaterial({ size, transparent: true, opacity, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
+    const material = new THREE.PointsMaterial({ map: starSprite, size, transparent: true, opacity, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
     const nebula = new THREE.Points(geometry, material);
     scene.add(nebula);
     return nebula;
@@ -111,27 +125,48 @@ export function initSpaceScene(root: HTMLElement) {
   const planetMaterial = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uLight: { value: new THREE.Vector3(-.8, .55, 1).normalize() } },
     vertexShader: `
-      varying vec3 vNormal; varying vec3 vPosition;
-      void main(){ vNormal = normalize(normalMatrix * normal); vPosition = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }
+      varying vec3 vNormal;
+      varying vec3 vPosition;
+      varying vec3 vViewPosition;
+      void main() {
+        vNormal = normalize(normalMatrix * normal);
+        vPosition = position;
+        vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+        vViewPosition = viewPosition.xyz;
+        gl_Position = projectionMatrix * viewPosition;
+      }
     `,
     fragmentShader: `
-      uniform float uTime; uniform vec3 uLight; varying vec3 vNormal; varying vec3 vPosition;
+      uniform float uTime;
+      uniform vec3 uLight;
+      varying vec3 vNormal;
+      varying vec3 vPosition;
+      varying vec3 vViewPosition;
       float hash(vec3 p){ p=fract(p*.3183099+.1); p*=17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
       float noise(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z); }
       float fbm(vec3 p){ float f=0.; f+=.5*noise(p); p*=2.03; f+=.25*noise(p); p*=2.01; f+=.125*noise(p); return f; }
       void main(){
-        float n=fbm(vPosition*2.1+vec3(uTime*.018,0.,0.));
-        float bands=.5+.5*sin(vPosition.y*7.8+n*5.2);
-        vec3 deep=vec3(.018,.07,.12), ocean=vec3(.06,.24,.34), cloud=vec3(.29,.55,.64);
-        vec3 color=mix(deep,ocean,smoothstep(.22,.76,n)); color=mix(color,cloud,smoothstep(.72,.94,bands*n));
-        float diffuse=max(dot(normalize(vNormal),uLight),0.0); float rim=pow(1.-max(dot(normalize(vNormal),vec3(0,0,1)),0.),3.);
-        color*=.18+diffuse*.95; color+=vec3(.12,.52,.74)*rim*.35;
-        gl_FragColor=vec4(color,1.0);
+        vec3 surface = vPosition * 1.55;
+        float terrain = fbm(surface);
+        vec3 drift = vec3(uTime * .008, terrain * 1.9, 0.0);
+        float weather = fbm(surface * vec3(1.2, 2.5, 1.2) + drift);
+        float bands = .5 + .5 * sin(vPosition.y * 8.4 + weather * 7.5);
+        float clouds = smoothstep(.39, .72, weather * .83 + bands * .24);
+        vec3 color = mix(vec3(.014, .052, .105), vec3(.08, .29, .41), smoothstep(.17, .72, terrain));
+        color = mix(color, vec3(.64, .77, .86), clouds * .55);
+
+        vec3 normal = normalize(vNormal);
+        float sun = dot(normal, uLight);
+        float day = smoothstep(-.17, .65, sun);
+        float rim = pow(1.0 - clamp(dot(normal, normalize(-vViewPosition)), 0.0, 1.0), 3.0);
+        color *= .055 + .91 * day;
+        color += vec3(.15, .56, .83) * rim * (.06 + day * .32);
+        gl_FragColor = vec4(color, 1.0);
       }
     `,
   });
   const planet = new THREE.Mesh(new THREE.SphereGeometry(3.45, mobile ? 40 : 72, mobile ? 28 : 48), planetMaterial);
-  planet.position.set(8.3, -1.4, -16.5);
+  planet.position.set(mobile ? 6.4 : 10.1, .65, -17.4);
   planet.rotation.z = -.21;
   scene.add(planet);
 
@@ -139,8 +174,29 @@ export function initSpaceScene(root: HTMLElement) {
     new THREE.SphereGeometry(3.63, mobile ? 36 : 64, mobile ? 24 : 42),
     new THREE.ShaderMaterial({
       transparent: true, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false,
-      vertexShader: 'varying vec3 vNormal; void main(){vNormal=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: 'varying vec3 vNormal; void main(){float f=pow(0.72-dot(vNormal,vec3(0.,0.,1.)),3.2);gl_FragColor=vec4(.22,.72,1.,1.)*f*.55;}',
+      uniforms: { uLight: planetMaterial.uniforms.uLight },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vViewPosition;
+        void main() {
+          vNormal = normalize(normalMatrix * normal);
+          vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+          vViewPosition = viewPosition.xyz;
+          gl_Position = projectionMatrix * viewPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uLight;
+        varying vec3 vNormal;
+        varying vec3 vViewPosition;
+        void main() {
+          vec3 normal = normalize(vNormal);
+          float angle = clamp(abs(dot(normal, normalize(-vViewPosition))), 0.0, 1.0);
+          float rim = pow(1.0 - angle, 3.4);
+          float light = .19 + .81 * smoothstep(-.55, .65, dot(normal, uLight));
+          gl_FragColor = vec4(.30, .68, .96, rim * light * .72);
+        }
+      `,
     }),
   );
   atmosphere.position.copy(planet.position); scene.add(atmosphere);
@@ -259,7 +315,7 @@ export function initSpaceScene(root: HTMLElement) {
       removeEventListener('scroll', updateScroll); removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', visibility);
       canvas.removeEventListener('webglcontextlost', onContextLost); canvas.removeEventListener('webglcontextrestored', onContextRestored);
-      disposeScene(); renderer.dispose();
+      disposeScene(); starSprite.dispose(); renderer.dispose();
     },
   };
 }
