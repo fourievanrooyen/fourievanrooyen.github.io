@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createNebula } from './nebula';
 
 interface Meteor {
   line: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
@@ -21,7 +22,6 @@ const seededRandom = (seed: number) => {
 
 export function initSpaceScene(root: HTMLElement) {
   const canvas = root.querySelector<HTMLCanvasElement>('[data-space-canvas]');
-  const sky = root.querySelector<HTMLElement>('[data-space-image]');
   if (!canvas) return { destroy() {} };
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
@@ -55,6 +55,7 @@ export function initSpaceScene(root: HTMLElement) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
+  const nebula = createNebula(scene, renderer, mobile);
 
   const spriteSize = 32;
   const spritePixels = new Uint8Array(spriteSize * spriteSize * 4);
@@ -95,33 +96,6 @@ export function initSpaceScene(root: HTMLElement) {
 
   const starsFar = makeStars(mobile ? 450 : 1250, 78, .14, .69);
   const starsNear = makeStars(mobile ? 150 : 420, 42, .12, .65);
-
-  const makeNebula = (count: number, color: number, center: THREE.Vector3, spread: THREE.Vector3, size: number, opacity: number) => {
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    const base = new THREE.Color(color);
-    for (let index = 0; index < count; index += 1) {
-      const u = Math.max(.0001, random());
-      const v = Math.max(.0001, random());
-      const gaussian = Math.sqrt(-2 * Math.log(u));
-      const angle = Math.PI * 2 * v;
-      positions[index * 3] = center.x + Math.cos(angle) * gaussian * spread.x;
-      positions[index * 3 + 1] = center.y + Math.sin(angle) * gaussian * spread.y;
-      positions[index * 3 + 2] = center.z + (random() - .5) * spread.z;
-      const brightness = .42 + random() * .58;
-      colors[index * 3] = base.r * brightness; colors[index * 3 + 1] = base.g * brightness; colors[index * 3 + 2] = base.b * brightness;
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const material = new THREE.PointsMaterial({ map: starSprite, size, transparent: true, opacity, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
-    const nebula = new THREE.Points(geometry, material);
-    scene.add(nebula);
-    return nebula;
-  };
-
-  const nebulaBlue = makeNebula(mobile ? 280 : 900, 0x2d9cd0, new THREE.Vector3(6, 3, -28), new THREE.Vector3(12, 5, 9), mobile ? .21 : .16, .18);
-  const nebulaViolet = makeNebula(mobile ? 180 : 620, 0x6c3f86, new THREE.Vector3(-11, -3, -34), new THREE.Vector3(10, 6, 8), mobile ? .19 : .14, .14);
 
   const planetRadius = 3.45;
   const sunlight = new THREE.Vector3(-.65, .74, .58).normalize();
@@ -296,6 +270,7 @@ export function initSpaceScene(root: HTMLElement) {
     width = innerWidth; height = innerHeight;
     camera.aspect = width / Math.max(1, height); camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
+    nebula.resize(width, height);
   };
   resize(); addEventListener('resize', resize, { passive: true });
 
@@ -326,14 +301,7 @@ export function initSpaceScene(root: HTMLElement) {
     camera.updateWorldMatrix(true, false);
     viewLight.copy(sunlight).transformDirection(camera.matrixWorldInverse);
 
-    if (sky) {
-      const x = Math.sin(orbitAngle) * (mobile ? 13 : 30);
-      const y = (1 - Math.cos(orbitAngle)) * 10;
-      sky.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-    }
-
     starsFar.rotation.y = elapsed * .006; starsNear.rotation.y = -elapsed * .009;
-    nebulaBlue.rotation.z = elapsed * .002; nebulaViolet.rotation.z = -elapsed * .0015;
     planet.rotation.y = elapsed * .021;
     moon.position.x = -5.5 + Math.cos(elapsed * .08) * .7; moon.position.z = -13.2 + Math.sin(elapsed * .08) * .7;
     planetMaterial.uniforms.uTime.value = elapsed;
@@ -346,6 +314,7 @@ export function initSpaceScene(root: HTMLElement) {
       meteor.line.material.opacity = .85 * Math.max(0, 1 - meteor.age / meteor.life);
       if (meteor.age >= meteor.life) { scene.remove(meteor.line); meteor.line.geometry.dispose(); meteor.line.material.dispose(); meteors.splice(index, 1); }
     }
+    nebula.render(orbitAngle);
     renderer.render(scene, camera);
   };
 
@@ -354,7 +323,13 @@ export function initSpaceScene(root: HTMLElement) {
   const observer = new IntersectionObserver(([entry]) => { running = Boolean(entry?.isIntersecting) && !document.hidden; last = performance.now(); }, { threshold: 0 });
   observer.observe(root);
   const onContextLost = (event: Event) => { event.preventDefault(); running = false; root.classList.remove('is-ready'); root.dataset.quality = 'static'; };
-  const onContextRestored = () => { running = true; last = performance.now(); root.dataset.quality = mobile ? 'mobile' : 'full'; root.classList.add('is-ready'); };
+  const onContextRestored = () => {
+    nebula.invalidate();
+    running = true;
+    last = performance.now();
+    root.dataset.quality = mobile ? 'mobile' : 'full';
+    root.classList.add('is-ready');
+  };
   canvas.addEventListener('webglcontextlost', onContextLost);
   canvas.addEventListener('webglcontextrestored', onContextRestored);
   root.classList.add('is-ready');
@@ -374,7 +349,7 @@ export function initSpaceScene(root: HTMLElement) {
       removeEventListener('scroll', updateScroll); removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', visibility);
       canvas.removeEventListener('webglcontextlost', onContextLost); canvas.removeEventListener('webglcontextrestored', onContextRestored);
-      sky?.style.removeProperty('transform');
+      nebula.dispose();
       disposeScene(); starSprite.dispose(); renderer.dispose();
     },
   };
