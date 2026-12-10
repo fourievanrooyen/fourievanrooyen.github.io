@@ -129,7 +129,86 @@ function makeVolumeLayers() {
   return volume;
 }
 
-export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, mobile: boolean) {
+function makeStars(count: number, random: () => number, gas: THREE.Texture, resolution: THREE.Vector2) {
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const luminosity = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const azimuth = random() * Math.PI * 2;
+    const latitude = random() * 2 - 1;
+    const horizontal = Math.sqrt(1 - latitude * latitude);
+    const depth = 44 + 108 * random() ** .7;
+    const offset = i * 3;
+    positions[offset] = Math.cos(azimuth) * horizontal * depth;
+    positions[offset + 1] = latitude * depth;
+    positions[offset + 2] = Math.sin(azimuth) * horizontal * depth;
+
+    const temperature = random();
+    colors[offset] = 1 - .36 * temperature;
+    colors[offset + 1] = .77 + .10 * temperature;
+    colors[offset + 2] = .59 + .41 * temperature;
+    luminosity[i] = random() ** 6;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aTint', new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute('aLuminosity', new THREE.BufferAttribute(luminosity, 1));
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uGas: { value: gas }, uResolution: { value: resolution } },
+    vertexShader: /* glsl */`
+      uniform vec2 uResolution;
+      attribute vec3 aTint;
+      attribute float aLuminosity;
+      varying vec3 vTint;
+      varying float vLuminosity;
+      varying float vDustDepth;
+
+      void main() {
+        vec4 eye = modelViewMatrix * vec4(position, 1.0);
+        float distanceToCamera = length(eye.xyz);
+        float focalPixels = projectionMatrix[1][1] * uResolution.y * .5;
+        float width = .25 + 1.45 * aLuminosity * aLuminosity;
+        gl_PointSize = clamp(width * focalPixels / max(1.0, distanceToCamera), 1.8, 21.0);
+        vLuminosity = aLuminosity / (1.0 + distanceToCamera * .0035);
+        vTint = mix(aTint, vec3(1.0), aLuminosity * .32);
+        vDustDepth = smoothstep(53.0, 136.0, distanceToCamera);
+        gl_Position = projectionMatrix * eye;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uGas;
+      uniform vec2 uResolution;
+      varying vec3 vTint;
+      varying float vLuminosity;
+      varying float vDustDepth;
+
+      void main() {
+        vec2 offset = gl_PointCoord * 2.0 - 1.0;
+        float radius = length(offset);
+        float core = exp(-7.0 * radius * radius) * (.10 + .87 * vLuminosity);
+        float halo = exp(-3.7 * radius) * vLuminosity * .22;
+        float spikes = exp(-27.0 * min(abs(offset.x), abs(offset.y)) - 3.9 * radius)
+          * smoothstep(.42, .73, vLuminosity) * .27;
+        float gasTransmission = texture2D(uGas, gl_FragCoord.xy / uResolution).a;
+        float transmission = mix(1.0, .28 + .72 * gasTransmission, vDustDepth);
+        float edge = 1.0 - smoothstep(.72, 1.0, radius);
+        gl_FragColor = vec4(vTint, (core + halo + spikes) * edge * transmission);
+      }
+    `,
+  });
+  return new THREE.Points(geometry, material);
+}
+
+export function createNebula(
+  scene: THREE.Scene,
+  renderer: THREE.WebGLRenderer,
+  mobile: boolean,
+  center: THREE.Vector3,
+  random: () => number,
+) {
   const volume = makeVolumeLayers();
   const target = new THREE.WebGLRenderTarget(1, 1, {
     depthBuffer: false,
@@ -137,8 +216,8 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
     magFilter: THREE.LinearFilter,
   });
   const origin = new THREE.Vector2();
-  const starTravel = new THREE.Vector2();
   const view = new THREE.Vector2();
+  const resolution = new THREE.Vector2();
   const geometry = new THREE.PlaneGeometry(2, 2);
   const volumeMaterial = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -181,49 +260,25 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
   const skyMaterial = new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
-    uniforms: { uGas: { value: target.texture }, uStarTravel: { value: starTravel }, uView: { value: view } },
+    uniforms: { uGas: { value: target.texture } },
     vertexShader,
     fragmentShader: /* glsl */`
       uniform sampler2D uGas;
-      uniform vec2 uStarTravel;
-      uniform vec2 uView;
       varying vec2 vUv;
 
-      vec2 hash(vec2 p) {
-        vec3 k = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
-        k += dot(k, k.yzx + 33.33);
-        return fract((k.xx + k.yz) * k.zy);
-      }
-
-      vec3 stars(vec2 p, float spacing, float strength) {
-        vec2 cell = floor(p * spacing);
-        vec2 id = hash(cell);
-        vec2 local = fract(p * spacing) - mix(vec2(.24), vec2(.76), id);
-        float brightness = pow(hash(cell + 49.0).x, 6.0);
-        float size = mix(.032, .125, brightness);
-        float blur = length(fwidth(p * spacing)) * .26;
-        float core = exp(-dot(local, local) / (size * size + blur * blur));
-        float glow = exp(-length(local) * 17.0) * brightness * .19;
-        float spikes = exp(-min(abs(local.x), abs(local.y)) * 99.0 - length(local) * 8.0)
-          * smoothstep(.84, 1.0, brightness) * .34;
-        vec3 color = mix(vec3(1.0, .75, .54), vec3(.61, .78, 1.0), id.y);
-        return color * (core * (.055 + brightness * .77) + glow + spikes) * strength;
-      }
-
       void main() {
-        vec4 gas = texture2D(uGas, vUv);
-        vec2 p = (vUv * 2.0 - 1.0) * uView;
-        vec3 farStars = stars(p * 1.39 + uStarTravel * .61, 62.0, .53) * mix(.24, .94, gas.a);
-        vec3 nearStars = stars(p * .82 + uStarTravel * .87 + 19.5, 36.0, .53);
-        vec3 brightStars = stars(p + uStarTravel * .74 + 43.0, 9.0, .71);
-        gl_FragColor = vec4(gas.rgb + farStars + nearStars + brightStars, 1.0);
+        gl_FragColor = vec4(texture2D(uGas, vUv).rgb, 1.0);
       }
     `,
   });
   const sky = new THREE.Mesh(geometry, skyMaterial);
   sky.frustumCulled = false;
   sky.renderOrder = -100;
-  scene.add(sky);
+  const stars = makeStars(mobile ? 20_000 : 40_000, random, target.texture, resolution);
+  stars.position.copy(center);
+  // Opaque planets write depth first, then the stars blend behind the transparent rings.
+  stars.renderOrder = -10;
+  scene.add(sky, stars);
 
   let dirty = true;
   const lastOrigin = new THREE.Vector2();
@@ -231,14 +286,13 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
     resize(width: number, height: number) {
       const aspect = width / Math.max(1, height);
       view.set(THREE.MathUtils.clamp(aspect, .70, 2.04), 1);
+      renderer.getDrawingBufferSize(resolution);
       const scale = Math.min(mobile ? .40 : .54, (mobile ? 360 : 560) / Math.max(1, width), 380 / Math.max(1, height));
       target.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
       dirty = true;
     },
     render(scrollProgress: number) {
       const angle = scrollProgress * Math.PI * 2;
-      // Keep every star layer tracking scroll, even when the gas turns on its orbit.
-      starTravel.set(scrollProgress * 1.4, scrollProgress * .24 + .035 * Math.sin(angle));
       origin.set(.32 * Math.sin(angle) + (mobile ? .32 : .06),
         .13 * Math.sin(angle * 2) + .09 * (Math.cos(angle) - 1));
       if (!dirty && lastOrigin.distanceToSquared(origin) < 1e-8) return;
@@ -252,7 +306,9 @@ export function createNebula(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
       dirty = true;
     },
     dispose() {
-      scene.remove(sky);
+      scene.remove(sky, stars);
+      stars.geometry.dispose();
+      stars.material.dispose();
       geometry.dispose();
       volumeMaterial.dispose();
       skyMaterial.dispose();
