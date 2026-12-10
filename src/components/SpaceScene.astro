@@ -1,5 +1,4 @@
 <div id="space-scene" class="space-scene" aria-hidden="true">
-  <div class="space-image" data-space-image></div>
   <div class="space-fallback"><span></span></div>
   <canvas data-space-canvas></canvas>
 </div>
@@ -46,24 +45,22 @@
     inset: 0;
     overflow: hidden;
     pointer-events: none;
-    background: #02050b;
-  }
-  .space-image {
-    position: absolute;
-    inset: -7%;
-    background: url('/images/stellar-backdrop.webp') 65% center / cover no-repeat;
-    opacity: .69;
+    background:
+      radial-gradient(ellipse at 72% 30%, #263e67 0%, transparent 44%),
+      radial-gradient(ellipse at 90% 62%, #5f3135, transparent 41%),
+      radial-gradient(ellipse at 63% 72%, #4d3b3b, transparent 48%),
+      #070a17;
   }
   .space-scene::after {
     content: '';
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(90deg, rgba(2,5,11,.87), rgba(2,5,11,.66) 42%, rgba(2,5,11,.24) 74%, rgba(2,5,11,.12)),
-      linear-gradient(180deg, rgba(2,5,11,.71), transparent 25%, transparent 62%, rgba(2,5,11,.68));
+      linear-gradient(90deg, rgba(2,5,11,.82), rgba(2,5,11,.58) 42%, rgba(2,5,11,.16) 74%, rgba(2,5,11,.10)),
+      linear-gradient(180deg, rgba(2,5,11,.61), transparent 23%, transparent 68%, rgba(2,5,11,.55));
   }
   .space-scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.2s ease; }
-  .space-scene.is-ready canvas { opacity: .95; }
+  .space-scene.is-ready canvas { opacity: 1; }
   .space-fallback {
     --planet-radius: min(18.5vmin, 210px);
     position: absolute;
@@ -101,7 +98,6 @@
   :global(html[data-motion='reduced']) .space-fallback { transition: none; }
   :global(html[data-motion='reduced'] .hero-orbit-hint) { display: none; }
   @media (max-width: 720px) {
-    .space-image { background-position: 66% center; opacity: .52; }
     .space-scene::after { background: linear-gradient(180deg, rgba(2,5,11,.78), rgba(2,5,11,.65) 45%, rgba(2,5,11,.76)); }
     .space-fallback { --planet-radius: 24vmin; right: -8%; top: 13%; }
   }
