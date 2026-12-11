@@ -54,7 +54,8 @@ export function initSpaceScene(root: HTMLElement) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
-  const nebula = createNebula(scene, renderer, mobile);
+  const orbitCenter = new THREE.Vector3(1.2, -.2, -17.2);
+  const nebula = createNebula(scene, renderer, mobile, orbitCenter, seededRandom(20261210));
 
   const planetRadius = 3.45;
   const sunlight = new THREE.Vector3(-.65, .74, .58).normalize();
@@ -199,7 +200,6 @@ export function initSpaceScene(root: HTMLElement) {
   sun.position.copy(sunlight).multiplyScalar(20);
   scene.add(sun);
 
-  const orbitCenter = new THREE.Vector3(1.2, -.2, -17.2);
   const orbitPosition = new THREE.Vector3();
   const orbitLook = new THREE.Vector3();
   const orbitRadius = mobile ? 16.5 : 18.5;
