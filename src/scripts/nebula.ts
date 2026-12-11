@@ -10,6 +10,25 @@ const vertexShader = /* glsl */`
 
 const layerCount = 8;
 
+const cloudSampling = /* glsl */`
+  precision highp sampler2DArray;
+  uniform sampler2DArray uVolume;
+  uniform vec3 uCloudCenter;
+  uniform vec3 uObserver;
+  const float layerThickness = 32.0 / float(LAYER_COUNT);
+
+  float layerDistance(int layer) {
+    return uObserver.z - uCloudCenter.z - 16.0 + (float(layer) + .5) * layerThickness;
+  }
+
+  vec4 readLayer(vec2 raySlope, float distance, int layer) {
+    vec2 local = uObserver.xy - uCloudCenter.xy + raySlope * distance;
+    vec2 uv = local / vec2(233.2, 151.36) + .5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
+    return texture(uVolume, vec3(uv, float(layer)));
+  }
+`;
+
 function makeVolumeLayers() {
   const width = 144;
   const height = 96;
@@ -129,7 +148,12 @@ function makeVolumeLayers() {
   return volume;
 }
 
-function makeStars(count: number, random: () => number, gas: THREE.Texture, resolution: THREE.Vector2) {
+function makeStars(
+  count: number,
+  random: () => number,
+  cloudUniforms: { uVolume: { value: THREE.DataArrayTexture }; uCloudCenter: { value: THREE.Vector3 }; uObserver: { value: THREE.Vector3 } },
+  resolution: THREE.Vector2,
+) {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const luminosity = new Float32Array(count);
@@ -154,17 +178,19 @@ function makeStars(count: number, random: () => number, gas: THREE.Texture, reso
   geometry.setAttribute('aTint', new THREE.BufferAttribute(colors, 3));
   geometry.setAttribute('aLuminosity', new THREE.BufferAttribute(luminosity, 1));
   const material = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: { uGas: { value: gas }, uResolution: { value: resolution } },
+    defines: { LAYER_COUNT: layerCount },
+    uniforms: { ...cloudUniforms, uResolution: { value: resolution } },
     vertexShader: /* glsl */`
       uniform vec2 uResolution;
       attribute vec3 aTint;
       attribute float aLuminosity;
       varying vec3 vTint;
       varying float vLuminosity;
-      varying float vDustDepth;
+      varying vec3 vWorldPosition;
 
       void main() {
         vec4 eye = modelViewMatrix * vec4(position, 1.0);
@@ -174,16 +200,16 @@ function makeStars(count: number, random: () => number, gas: THREE.Texture, reso
         gl_PointSize = clamp(width * focalPixels / max(1.0, distanceToCamera), 1.8, 21.0);
         vLuminosity = aLuminosity / (1.0 + distanceToCamera * .0035);
         vTint = mix(aTint, vec3(1.0), aLuminosity * .32);
-        vDustDepth = smoothstep(53.0, 136.0, distanceToCamera);
+        vWorldPosition = (modelMatrix * vec4(position, 1.0)).xyz;
         gl_Position = projectionMatrix * eye;
       }
     `,
     fragmentShader: /* glsl */`
-      uniform sampler2D uGas;
-      uniform vec2 uResolution;
+      ${cloudSampling}
       varying vec3 vTint;
       varying float vLuminosity;
-      varying float vDustDepth;
+      varying vec3 vWorldPosition;
+      out vec4 outputColor;
 
       void main() {
         vec2 offset = gl_PointCoord * 2.0 - 1.0;
@@ -192,10 +218,21 @@ function makeStars(count: number, random: () => number, gas: THREE.Texture, reso
         float halo = exp(-3.7 * radius) * vLuminosity * .22;
         float spikes = exp(-27.0 * min(abs(offset.x), abs(offset.y)) - 3.9 * radius)
           * smoothstep(.42, .73, vLuminosity) * .27;
-        float gasTransmission = texture2D(uGas, gl_FragCoord.xy / uResolution).a;
-        float transmission = mix(1.0, .28 + .72 * gasTransmission, vDustDepth);
+        float transmission = 1.0;
+        vec3 starRay = vWorldPosition - uObserver;
+        float starDepth = -starRay.z;
+        // Sample only the dust between the eye and this particular star.
+        if (starDepth > layerDistance(0) - .5 * layerThickness) {
+          vec2 raySlope = starRay.xy / starDepth;
+          for (int layer = 0; layer < LAYER_COUNT; layer++) {
+            float distance = layerDistance(layer);
+            if (starDepth <= distance - .5 * layerThickness) break;
+            float fraction = smoothstep(distance - .5 * layerThickness, distance + .5 * layerThickness, starDepth);
+            transmission *= 1.0 - fraction * readLayer(raySlope, distance, layer).a;
+          }
+        }
         float edge = 1.0 - smoothstep(.72, 1.0, radius);
-        gl_FragColor = vec4(vTint, (core + halo + spikes) * edge * transmission);
+        outputColor = vec4(vTint, (core + halo + spikes) * edge * transmission);
       }
     `,
   });
@@ -215,8 +252,13 @@ export function createNebula(
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
   });
-  const origin = new THREE.Vector2();
-  const view = new THREE.Vector2();
+  const cloudUniforms = {
+    uVolume: { value: volume },
+    uCloudCenter: { value: center.clone().add(new THREE.Vector3(8.2, 0, -68)) },
+    uObserver: { value: new THREE.Vector3() },
+  };
+  const pose = new THREE.Matrix4();
+  const projection = new THREE.Vector2();
   const resolution = new THREE.Vector2();
   const geometry = new THREE.PlaneGeometry(2, 2);
   const volumeMaterial = new THREE.ShaderMaterial({
@@ -224,30 +266,37 @@ export function createNebula(
     depthTest: false,
     depthWrite: false,
     defines: { LAYER_COUNT: layerCount },
-    uniforms: { uVolume: { value: volume }, uOrigin: { value: origin }, uView: { value: view } },
-    vertexShader,
+    uniforms: { ...cloudUniforms, uCameraWorld: { value: pose }, uImagePlane: { value: projection } },
+    vertexShader: /* glsl */`
+      uniform mat4 uCameraWorld;
+      uniform vec2 uImagePlane;
+      varying vec3 vViewingRay;
+
+      void main() {
+        vViewingRay = mat3(uCameraWorld) * vec3(position.xy * uImagePlane, -1.0);
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
     fragmentShader: /* glsl */`
-      precision highp sampler2DArray;
-      uniform sampler2DArray uVolume;
-      uniform vec2 uOrigin;
-      uniform vec2 uView;
-      varying vec2 vUv;
+      ${cloudSampling}
+      varying vec3 vViewingRay;
       out vec4 outputColor;
 
       void main() {
-        vec2 imagePlane = (vUv * 2.0 - 1.0) * uView;
         vec3 light = vec3(0.0);
         float transmittance = 1.0;
-        // Reproject each pre-integrated depth slab along the current perspective ray.
-        for (int i = 0; i < LAYER_COUNT; i++) {
-          float stepDepth = (float(i) + .5) / float(LAYER_COUNT);
-          vec2 xy = imagePlane * (.88 + .38 * stepDepth) + uOrigin * (1.0 - .57 * stepDepth);
-          vec4 slab = texture(uVolume, vec3(xy / vec2(5.30, 3.44) + .5, float(i)));
-          light += transmittance * 2.0 * slab.rgb * slab.rgb;
-          transmittance *= 1.0 - slab.a;
+        // The orbit always lies in front of the cloud's nearest face.
+        // Rays facing away from it see open space.
+        if (vViewingRay.z < -.0001) {
+          vec2 raySlope = vViewingRay.xy / -vViewingRay.z;
+          for (int layer = 0; layer < LAYER_COUNT; layer++) {
+            vec4 slab = readLayer(raySlope, layerDistance(layer), layer);
+            light += transmittance * 2.0 * slab.rgb * slab.rgb;
+            transmittance *= 1.0 - slab.a;
+          }
         }
         vec3 color = vec3(.018, .024, .050) + .78 * (1.0 - exp(-light));
-        outputColor = vec4(color, transmittance);
+        outputColor = vec4(color, 1.0);
       }
     `,
   });
@@ -274,32 +323,29 @@ export function createNebula(
   const sky = new THREE.Mesh(geometry, skyMaterial);
   sky.frustumCulled = false;
   sky.renderOrder = -100;
-  const stars = makeStars(mobile ? 20_000 : 40_000, random, target.texture, resolution);
+  const stars = makeStars(mobile ? 20_000 : 40_000, random, cloudUniforms, resolution);
   stars.position.copy(center);
   // Opaque planets write depth first, then the stars blend behind the transparent rings.
   stars.renderOrder = -10;
   scene.add(sky, stars);
 
   let dirty = true;
-  const lastOrigin = new THREE.Vector2();
   return {
     resize(width: number, height: number) {
-      const aspect = width / Math.max(1, height);
-      view.set(THREE.MathUtils.clamp(aspect, .70, 2.04), 1);
       renderer.getDrawingBufferSize(resolution);
       const scale = Math.min(mobile ? .40 : .54, (mobile ? 360 : 560) / Math.max(1, width), 380 / Math.max(1, height));
       target.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
       dirty = true;
     },
-    render(scrollProgress: number) {
-      const angle = scrollProgress * Math.PI * 2;
-      origin.set(.32 * Math.sin(angle) + (mobile ? .32 : .06),
-        .13 * Math.sin(angle * 2) + .09 * (Math.cos(angle) - 1));
-      if (!dirty && lastOrigin.distanceToSquared(origin) < 1e-8) return;
+    render(camera: THREE.PerspectiveCamera) {
+      if (!dirty && pose.equals(camera.matrixWorld)) return;
+      pose.copy(camera.matrixWorld);
+      cloudUniforms.uObserver.value.setFromMatrixPosition(pose);
+      const matrix = camera.projectionMatrix.elements;
+      projection.set(1 / matrix[0], 1 / matrix[5]);
       renderer.setRenderTarget(target);
       renderer.render(dustScene, screenCamera);
       renderer.setRenderTarget(null);
-      lastOrigin.copy(origin);
       dirty = false;
     },
     invalidate() {
