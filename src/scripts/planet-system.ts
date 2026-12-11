@@ -5,6 +5,19 @@ const polarScale = .902;
 const ringInner = 1.234;
 const ringOuter = 2.326;
 
+// Orbital order and relative sizes follow Saturn's large visible moons.
+// Distances are compressed so the moons can be seen at different points in the portfolio orbit.
+const moonOrbits = [
+  { name: 'Mimas', tile: 0, size: .16, distance: 10.6, phase: 1.54, speed: .024, inclination: .027 },
+  { name: 'Enceladus', tile: 1, size: .19, distance: 12.1, phase: 4.91, speed: .019, inclination: .001 },
+  { name: 'Tethys', tile: 2, size: .30, distance: 13.5, phase: 5.21, speed: .016, inclination: .019 },
+  { name: 'Dione', tile: 3, size: .32, distance: 15.8, phase: 1.64, speed: .013, inclination: .002 },
+  { name: 'Rhea', tile: 4, size: .45, distance: 18.2, phase: 4.28, speed: .009, inclination: .006 },
+  { name: 'Titan', tile: 6, size: .91, distance: 22.5, phase: 4.80, speed: .005, inclination: .005 },
+  { name: 'Hyperion', tile: 7, size: .145, distance: 26, phase: 1.07, speed: .004, inclination: .011 },
+  { name: 'Iapetus', tile: 5, size: .43, distance: 34, phase: 2.95, speed: .002, inclination: .133 },
+] as const;
+
 const surfaceVertex = /* glsl */`
   uniform mat3 uWorldToPlanet;
   uniform vec3 uCenter;
@@ -93,13 +106,12 @@ function makeRingProfile() {
   return texture;
 }
 
-export function createPlanetSystem(scene: THREE.Scene, renderer: THREE.WebGLRenderer, mobile: boolean) {
+export function createPlanetSystem(scene: THREE.Scene, renderer: THREE.WebGLRenderer, mobile: boolean, sunlight: THREE.Vector3) {
   const assembly = new THREE.Group();
   assembly.position.set(mobile ? 6.25 : 8, mobile ? 3.4 : 5.55, -18.2);
   assembly.rotation.set(.43, -.12, -.33);
   scene.add(assembly);
 
-  const sunlight = new THREE.Vector3(-.53, .49, .70).normalize();
   const localRotation = assembly.quaternion.clone().invert();
   const viewSun = new THREE.Vector3();
   const ringProfile = makeRingProfile();
@@ -117,7 +129,7 @@ export function createPlanetSystem(scene: THREE.Scene, renderer: THREE.WebGLRend
   const loader = new THREE.TextureLoader();
   const anisotropy = Math.min(mobile ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
   let disposed = false;
-  const loadSurface = (url: string, fallback: number[]) => {
+  const loadSurface = (url: string, fallback: number[], flipY = true) => {
     const placeholder = new THREE.DataTexture(new Uint8Array(fallback), 1, 1);
     placeholder.colorSpace = THREE.SRGBColorSpace;
     placeholder.needsUpdate = true;
@@ -126,6 +138,7 @@ export function createPlanetSystem(scene: THREE.Scene, renderer: THREE.WebGLRend
       if (!disposed) map.value = loaded;
     });
     texture.colorSpace = THREE.SRGBColorSpace;
+    texture.flipY = flipY;
     texture.wrapS = THREE.RepeatWrapping;
     texture.anisotropy = anisotropy;
     textures.push(placeholder, texture);
@@ -240,58 +253,90 @@ export function createPlanetSystem(scene: THREE.Scene, renderer: THREE.WebGLRend
   rings.renderOrder = 1;
   assembly.add(rings);
 
-  const moonOrbit = new THREE.Group();
-  moonOrbit.position.copy(assembly.position);
-  moonOrbit.rotation.set(.10, -.05, .18);
-  scene.add(moonOrbit);
-  const moon = new THREE.Mesh(
-    new THREE.SphereGeometry(.60, mobile ? 40 : 64, mobile ? 28 : 48),
-    new THREE.ShaderMaterial({
-      uniforms: { ...uniforms, uMoonMap: loadSurface('/images/cassini-rhea-surface.webp', [158, 160, 164, 128]) },
-      vertexShader: surfaceVertex,
-      fragmentShader: /* glsl */`
-        ${planetShadows}
-        uniform sampler2D uMoonMap;
-        uniform vec3 uViewSun;
-        varying vec2 vUv;
-        varying vec3 vNormal;
-        varying vec3 vViewPosition;
-        varying vec3 vPlanetPosition;
+  const moonMap = loadSurface('/images/saturn-moon-atlas.webp', [158, 160, 164, 128], false);
+  const moonFragment = /* glsl */`
+      ${planetShadows}
+      uniform sampler2D uMoonMap;
+      uniform vec2 uTile;
+      uniform float uTitan;
+      uniform vec3 uViewSun;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewPosition;
+      varying vec3 vPlanetPosition;
 
-        void main() {
-          vec4 terrain = texture2D(uMoonMap, vUv);
-          vec3 normal = normalize(vNormal);
-          vec3 eye = normalize(-vViewPosition);
-          float mu = max(.025, dot(normal, eye));
-          vec3 tangentX = dFdx(vViewPosition);
-          vec3 tangentY = dFdy(vViewPosition);
-          vec3 r1 = cross(tangentY, normal);
-          vec3 r2 = cross(normal, tangentX);
-          float determinant = dot(tangentX, r1);
-          vec3 gradient = sign(determinant) * (dFdx(terrain.a) * r1 + dFdy(terrain.a) * r2);
-          normal = normalize(max(abs(determinant), 1e-8) * normal - gradient * (.011 * smoothstep(.06, .35, mu)));
-          float light = dot(normal, uViewSun);
-          float lit = max(0.0, light);
-          float diffuse = (.72 * lit / (lit + mu + .06) + .28 * lit) * smoothstep(-.012, .018, light);
-          float shadow = planetTransmission(vPlanetPosition) * ringTransmission(vPlanetPosition);
-          vec3 bounced = vec3(.008, .012, .019);
-          gl_FragColor = vec4(terrain.rgb * (bounced + diffuse * shadow * 1.65), 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-    }),
-  );
-  moonOrbit.add(moon);
+      void main() {
+        vec2 pixel = uTile * vec2(400.0, 208.0) + vec2(8.5) + vec2(vUv.x, 1.0 - vUv.y) * vec2(383.0, 191.0);
+        vec4 terrain = texture2D(uMoonMap, pixel / vec2(1600.0, 416.0));
+        vec3 normal = normalize(vNormal);
+        vec3 eye = normalize(-vViewPosition);
+        float mu = max(.025, dot(normal, eye));
+        vec3 tangentX = dFdx(vViewPosition);
+        vec3 tangentY = dFdy(vViewPosition);
+        vec3 r1 = cross(tangentY, normal);
+        vec3 r2 = cross(normal, tangentX);
+        float determinant = dot(tangentX, r1);
+        vec3 gradient = sign(determinant) * (dFdx(terrain.a) * r1 + dFdy(terrain.a) * r2);
+        normal = normalize(max(abs(determinant), 1e-8) * normal - gradient * (.011 * smoothstep(.06, .35, mu)));
+        float light = dot(normal, uViewSun);
+        float lit = max(0.0, light);
+        float diffuse = (.72 * lit / (lit + mu + .06) + .28 * lit) * smoothstep(-.012, .018, light);
+        float shadow = planetTransmission(vPlanetPosition) * ringTransmission(vPlanetPosition);
+        vec3 bounced = vec3(.008, .012, .019);
+        vec3 daylight = terrain.rgb * (bounced + diffuse * shadow * 1.65);
+        float titanHaze = uTitan * pow(1.0 - mu, 4.4) * smoothstep(-.26, .55, light) * shadow;
+        vec3 rim = mix(vec3(.51, .20, .055), vec3(.19, .35, .59), pow(1.0 - mu, 5.0));
+        gl_FragColor = vec4(daylight + rim * titanHaze * .82, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `;
+  const satellites = new THREE.Group();
+  satellites.position.copy(assembly.position);
+  scene.add(satellites);
+  const moons = moonOrbits.map((elements, index) => {
+    const frame = new THREE.Group();
+    frame.quaternion.copy(assembly.quaternion);
+    frame.rotateX(elements.inclination);
+    satellites.add(frame);
+    const geometry = new THREE.SphereGeometry(elements.size, mobile ? 24 : 40, mobile ? 16 : 30);
+    if (elements.name === 'Hyperion') {
+      const vertex = geometry.attributes.position;
+      for (let i = 0; i < vertex.count; i += 1) {
+        const x = vertex.getX(i), y = vertex.getY(i), z = vertex.getZ(i);
+        const scale = 1 + .084 * Math.sin((x + 2.2 * y - z) * 46) + .065 * Math.cos((z - x) * 53);
+        vertex.setXYZ(i, x * scale * 1.25, y * scale * .82, z * scale);
+      }
+      geometry.computeVertexNormals();
+    }
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        ...uniforms,
+        uMoonMap: moonMap,
+        uTile: { value: new THREE.Vector2(elements.tile % 4, Math.floor(elements.tile / 4)) },
+        uTitan: { value: elements.name === 'Titan' ? 1 : 0 },
+      },
+      vertexShader: surfaceVertex,
+      fragmentShader: moonFragment,
+    });
+    const body = new THREE.Mesh(geometry, material);
+    body.name = elements.name;
+    frame.add(body);
+    return { body, elements, longitude: index * .81 };
+  });
 
   return {
     update(camera: THREE.Camera, time: number) {
       viewSun.copy(sunlight).transformDirection(camera.matrixWorldInverse);
       globe.rotation.y = -.28 + time * .021;
       gasMaterial.uniforms.uTime.value = time;
-      const phase = 2.28 + time * .012;
-      moon.position.set(Math.cos(phase) * 13.1, 0, Math.sin(phase) * 13.1);
-      moon.rotation.y = -.65 - phase;
+      for (const { body, elements, longitude } of moons) {
+        const phase = elements.phase + time * elements.speed;
+        const radius = elements.distance * (elements.name === 'Hyperion' ? 1 - .10 * Math.cos(phase) : 1);
+        body.position.set(Math.cos(phase) * radius, 0, Math.sin(phase) * radius);
+        if (elements.name === 'Hyperion') body.rotation.set(time * .125, time * .18, time * .075);
+        else body.rotation.y = longitude - phase;
+      }
     },
     disposeTextures() {
       disposed = true;
