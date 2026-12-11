@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createNebula } from './nebula';
+import { createPlanetSystem } from './planet-system';
 
 interface Meteor {
   line: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
@@ -57,148 +58,7 @@ export function initSpaceScene(root: HTMLElement) {
   const orbitCenter = new THREE.Vector3(1.2, -.2, -17.2);
   const nebula = createNebula(scene, renderer, mobile, orbitCenter, seededRandom(20261210));
 
-  const planetRadius = 3.45;
-  const sunlight = new THREE.Vector3(-.65, .74, .58).normalize();
-  const viewLight = new THREE.Vector3();
-  const planetSystem = new THREE.Group();
-  planetSystem.position.set(mobile ? 6.25 : 8.0, mobile ? 3.4 : 5.55, -18.2);
-  planetSystem.rotation.set(.43, -.12, -.33);
-  scene.add(planetSystem);
-
-  const sphereVertexShader = `
-    varying vec3 vNormal;
-    varying vec3 vPosition;
-    varying vec3 vViewPosition;
-    void main() {
-      vNormal = normalize(normalMatrix * normal);
-      vPosition = position;
-      vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
-      vViewPosition = viewPosition.xyz;
-      gl_Position = projectionMatrix * viewPosition;
-    }
-  `;
-  const planetMaterial = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uLight: { value: viewLight } },
-    vertexShader: sphereVertexShader,
-    fragmentShader: `
-      uniform float uTime;
-      uniform vec3 uLight;
-      varying vec3 vNormal;
-      varying vec3 vPosition;
-      varying vec3 vViewPosition;
-      float hash(vec3 p){ p=fract(p*.3183099+.1); p*=17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
-      float noise(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z); }
-      float fbm(vec3 p){ float f=0.; f+=.5*noise(p); p*=2.03; f+=.25*noise(p); p*=2.01; f+=.125*noise(p); return f; }
-      void main(){
-        vec3 surface = vPosition * 1.55;
-        float terrain = fbm(surface);
-        vec3 drift = vec3(uTime * .008, terrain * 1.9, 0.0);
-        float weather = fbm(surface * vec3(1.2, 2.5, 1.2) + drift);
-        float bands = .5 + .5 * sin(vPosition.y * 8.4 + weather * 7.5);
-        float clouds = smoothstep(.37, .69, weather * .78 + bands * .30);
-        vec3 color = mix(vec3(.047, .096, .16), vec3(.30, .48, .55), smoothstep(.12, .79, terrain));
-        color = mix(color, vec3(.72, .74, .69), clouds * .63);
-
-        vec3 normal = normalize(vNormal);
-        float sun = dot(normal, uLight);
-        float day = smoothstep(-.17, .65, sun);
-        float rim = pow(1.0 - clamp(dot(normal, normalize(-vViewPosition)), 0.0, 1.0), 3.0);
-        color *= .055 + .91 * day;
-        color += vec3(.15, .56, .83) * rim * (.06 + day * .32);
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `,
-  });
-  const planet = new THREE.Mesh(new THREE.SphereGeometry(planetRadius, mobile ? 40 : 72, mobile ? 28 : 48), planetMaterial);
-  planetSystem.add(planet);
-
-  const atmosphere = new THREE.Mesh(
-    new THREE.SphereGeometry(3.63, mobile ? 36 : 64, mobile ? 24 : 42),
-    new THREE.ShaderMaterial({
-      transparent: true, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false,
-      uniforms: { uLight: planetMaterial.uniforms.uLight },
-      vertexShader: sphereVertexShader,
-      fragmentShader: `
-        uniform vec3 uLight;
-        varying vec3 vNormal;
-        varying vec3 vViewPosition;
-        void main() {
-          vec3 normal = normalize(vNormal);
-          float angle = clamp(abs(dot(normal, normalize(-vViewPosition))), 0.0, 1.0);
-          float rim = pow(1.0 - angle, 3.4);
-          float light = .19 + .81 * smoothstep(-.55, .65, dot(normal, uLight));
-          gl_FragColor = vec4(.30, .68, .96, rim * light * .72);
-        }
-      `,
-    }),
-  );
-  planetSystem.add(atmosphere);
-
-  const ringInner = 4.08;
-  const ringOuter = 6.9;
-  const rings = new THREE.Mesh(new THREE.RingGeometry(ringInner, ringOuter, mobile ? 104 : 192), new THREE.ShaderMaterial({
-    side: THREE.DoubleSide,
-    transparent: true,
-    depthWrite: false,
-    uniforms: {
-      uLight: { value: sunlight },
-      uPlanetRadius: { value: planetRadius },
-      uInnerRadius: { value: ringInner },
-      uOuterRadius: { value: ringOuter },
-    },
-    vertexShader: `
-      varying vec3 vRelativePosition;
-      varying vec3 vRingNormal;
-      varying float vRadius;
-      void main() {
-        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-        vRelativePosition = worldPosition.xyz - modelMatrix[3].xyz;
-        vRingNormal = normalize(mat3(modelMatrix) * normal);
-        vRadius = length(position.xy);
-        gl_Position = projectionMatrix * viewMatrix * worldPosition;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uLight;
-      uniform float uPlanetRadius;
-      uniform float uInnerRadius;
-      uniform float uOuterRadius;
-      varying vec3 vRelativePosition;
-      varying vec3 vRingNormal;
-      varying float vRadius;
-      void main() {
-        float t = clamp((vRadius - uInnerRadius) / (uOuterRadius - uInnerRadius), 0.0, 1.0);
-        float sampleWidth = max(fwidth(t), .0006);
-        float edge = smoothstep(0.0, .075, t) * (1.0 - smoothstep(.91, 1.0, t));
-        float division = smoothstep(.61 - sampleWidth, .62 + sampleWidth, t)
-                         * (1.0 - smoothstep(.68 - sampleWidth, .69 + sampleWidth, t));
-        float broad = .5 + .5 * sin(t * 48.0 + .58 * sin(t * 93.0));
-        float fine = sin(t * 534.0) * (1.0 - smoothstep(.001, .008, sampleWidth));
-        float density = (.35 + .28 * broad + .075 * fine) * edge * (1.0 - .98 * division);
-        vec3 color = mix(vec3(.44, .56, .66), vec3(.88, .76, .59), smoothstep(.05, .53, t));
-        color = mix(color, vec3(.78, .83, .83), broad * .32);
-
-        // The sphere blocks sunlight on its far side; its depth also hides the rear ring arc.
-        float lightSide = dot(vRelativePosition, uLight);
-        vec3 lightRayOffset = vRelativePosition - uLight * lightSide;
-        float umbra = (1.0 - step(0.0, lightSide)) *
-          (1.0 - smoothstep(uPlanetRadius - .09, uPlanetRadius + .21, length(lightRayOffset)));
-        float light = .42 + .58 * abs(dot(normalize(vRingNormal), uLight));
-        gl_FragColor = vec4(color * light * (1.0 - .91 * umbra), density);
-      }
-    `,
-  }));
-  rings.rotation.x = -Math.PI / 2;
-  rings.renderOrder = 1;
-  planetSystem.add(rings);
-
-  const moonMaterial = new THREE.MeshStandardMaterial({ color: 0x626a73, roughness: .95, metalness: 0 });
-  const moon = new THREE.Mesh(new THREE.IcosahedronGeometry(.72, mobile ? 2 : 4), moonMaterial);
-  moon.position.set(-5.5, 2.8, -13.2); scene.add(moon);
-  scene.add(new THREE.AmbientLight(0x39536e, .48));
-  const sun = new THREE.DirectionalLight(0xd9f2ff, 3.2);
-  sun.position.copy(sunlight).multiplyScalar(20);
-  scene.add(sun);
+  const planets = createPlanetSystem(scene, renderer, mobile);
 
   const orbitPosition = new THREE.Vector3();
   const orbitLook = new THREE.Vector3();
@@ -270,11 +130,7 @@ export function initSpaceScene(root: HTMLElement) {
     cameraRig.position.copy(orbitPosition);
     camera.lookAt(orbitLook);
     camera.updateWorldMatrix(true, false);
-    viewLight.copy(sunlight).transformDirection(camera.matrixWorldInverse);
-
-    planet.rotation.y = elapsed * .021;
-    moon.position.x = -5.5 + Math.cos(elapsed * .08) * .7; moon.position.z = -13.2 + Math.sin(elapsed * .08) * .7;
-    planetMaterial.uniforms.uTime.value = elapsed;
+    planets.update(camera, elapsed);
 
     nextMeteor -= delta;
     if (nextMeteor <= 0) { spawnMeteor(); nextMeteor = 6 + random() * 8; }
@@ -320,6 +176,7 @@ export function initSpaceScene(root: HTMLElement) {
       document.removeEventListener('visibilitychange', visibility);
       canvas.removeEventListener('webglcontextlost', onContextLost); canvas.removeEventListener('webglcontextrestored', onContextRestored);
       nebula.dispose();
+      planets.disposeTextures();
       disposeScene(); renderer.dispose();
     },
   };
