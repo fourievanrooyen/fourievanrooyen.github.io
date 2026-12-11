@@ -56,9 +56,10 @@ export function initSpaceScene(root: HTMLElement) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   const orbitCenter = new THREE.Vector3(1.2, -.2, -17.2);
-  const nebula = createNebula(scene, renderer, mobile, orbitCenter, seededRandom(20261210));
+  const sunlight = new THREE.Vector3(-.56, .31, .76).normalize();
+  const nebula = createNebula(scene, renderer, mobile, orbitCenter, seededRandom(20261210), sunlight);
 
-  const planets = createPlanetSystem(scene, renderer, mobile);
+  const planets = createPlanetSystem(scene, renderer, mobile, sunlight);
 
   const orbitPosition = new THREE.Vector3();
   const orbitLook = new THREE.Vector3();

@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 
 const vertexShader = /* glsl */`
+  uniform mat4 uCameraWorld;
+  uniform vec2 uImagePlane;
   varying vec2 vUv;
+  varying vec3 vViewingRay;
   void main() {
     vUv = uv;
+    vViewingRay = mat3(uCameraWorld) * vec3(position.xy * uImagePlane, -1.0);
     gl_Position = vec4(position.xy, 0.0, 1.0);
   }
 `;
@@ -11,8 +15,7 @@ const vertexShader = /* glsl */`
 const layerCount = 8;
 
 const cloudSampling = /* glsl */`
-  precision highp sampler2DArray;
-  uniform sampler2DArray uVolume;
+  uniform sampler2D uVolume;
   uniform vec3 uCloudCenter;
   uniform vec3 uObserver;
   const float layerThickness = 32.0 / float(LAYER_COUNT);
@@ -25,133 +28,17 @@ const cloudSampling = /* glsl */`
     vec2 local = uObserver.xy - uCloudCenter.xy + raySlope * distance;
     vec2 uv = local / vec2(233.2, 151.36) + .5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
-    return texture(uVolume, vec3(uv, float(layer)));
+    // Each tile stores eight integrated samples through one spatial depth interval.
+    vec2 tile = vec2(float(layer % 4), float(layer / 4));
+    vec2 cell = (uv * vec2(383.0, 255.0) + .5) / vec2(384.0, 256.0);
+    return texture(uVolume, (tile + cell) / vec2(4.0, 2.0));
   }
 `;
-
-function makeVolumeLayers() {
-  const width = 144;
-  const height = 96;
-  const slicesPerLayer = 8;
-  const depth = layerCount * slicesPerLayer;
-  const channelsPerLayer = width * height * 4;
-  const data = new Uint8Array(channelsPerLayer * layerCount);
-  const integrated = new Float32Array(channelsPerLayer);
-  const noiseGrid = new Float32Array(64 ** 3);
-  let seed = 19771118;
-  for (let i = 0; i < noiseGrid.length; i += 1) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    noiseGrid[i] = seed / 4294967296;
-  }
-
-  // The same continuous noise field crosses every slice of the volume.
-  const noise = (x: number, y: number, z: number) => {
-    const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
-    const fx = x - x0, fy = y - y0, fz = z - z0;
-    const tx = fx * fx * (3 - 2 * fx);
-    const ty = fy * fy * (3 - 2 * fy);
-    const tz = fz * fz * (3 - 2 * fz);
-    const a = x0 & 63, b = (x0 + 1) & 63;
-    const c = (y0 & 63) << 6, d = ((y0 + 1) & 63) << 6;
-    const e = (z0 & 63) << 12, f = ((z0 + 1) & 63) << 12;
-    const near = (1 - ty) * THREE.MathUtils.lerp(noiseGrid[a | c | e], noiseGrid[b | c | e], tx)
-      + ty * THREE.MathUtils.lerp(noiseGrid[a | d | e], noiseGrid[b | d | e], tx);
-    const far = (1 - ty) * THREE.MathUtils.lerp(noiseGrid[a | c | f], noiseGrid[b | c | f], tx)
-      + ty * THREE.MathUtils.lerp(noiseGrid[a | d | f], noiseGrid[b | d | f], tx);
-    return THREE.MathUtils.lerp(near, far, tz);
-  };
-  const gaussian = (value: number) => Math.exp(-value * value);
-  const toByte = (value: number) => Math.round(255 * THREE.MathUtils.clamp(value, 0, 1));
-  const smoothstep = THREE.MathUtils.smoothstep;
-
-  for (let iz = 0; iz < depth; iz += 1) {
-    const z = (iz + .5) / depth * 2 - 1;
-    const fade = 1 - THREE.MathUtils.smoothstep(Math.abs(z), .72, 1);
-    for (let iy = 0; iy < height; iy += 1) {
-      const y = ((iy + .5) / height * 2 - 1) * 1.72;
-      for (let ix = 0; ix < width; ix += 1) {
-        const x = ((ix + .5) / width * 2 - 1) * 2.65;
-        const swell = noise(x * 2.2 + 20, y * 2.6, z * 1.8) - .5;
-        const folds = noise(x * 5.6, y * 6.5 + z * 2.4, z * 3.1 + 12);
-        const wisps = noise(x * 14.8 + folds * 2.6, y * 15.2 - x * 4, z * 6.2);
-        const grains = noise(x * 28, y * 25, z * 13);
-        const turbulence = .51 * swell + .26 * (folds - .5) + .16 * (wisps - .5) + .07 * (grains - .5);
-
-        // An excavated blue cavity opens between copper walls at different depths.
-        const cx = (x - .32 + z * .24 + swell * .39) / (1.04 + .15 * z);
-        const cy = (y - .02 - x * .20 + z * .12 + (folds - .5) * .19) / (.76 + .11 * z);
-        const radius = Math.sqrt(cx * cx + cy * cy);
-        const wall = gaussian((radius - (1.03 + swell * .41)) / .31);
-        const front = gaussian((z - (.07 + cy * .28 + swell * .55)) / .53);
-        const rear = gaussian((z - (.62 - cx * .20)) / .42);
-        const filaments = Math.max(0, 1 - 2.15 * Math.abs(folds * .74 + wisps * .26 - .59));
-        const cloud = Math.max(0, .55 + swell * 1.6 + .62 * (wisps - .5) + .27 * (grains - .5));
-        const outerCloud = wall * cloud * (.53 * front + .52 * rear) * (.29 + filaments * .82);
-        const blue = gaussian(radius / .93) * gaussian((z - .49 + swell * .75) / .60)
-          * (.14 + cloud * 1.05);
-
-        // A tilted foreground wall crumbles into the cavity in knots and narrow ridges.
-        const seams = noise(x * 19 + y * 6, y * 5 + x * 11, z * 1.5 + 31);
-        const edge = y + .54 - .66 * x + .15 * Math.sin(x * 3.5) + turbulence + .18 * (seams - .5);
-        const shelf = gaussian((z + .37 + .18 * Math.sin(x * 3.8) + swell * .38) / .29)
-          * THREE.MathUtils.smoothstep(x, -.20, .48);
-        const bank = shelf * gaussian((edge + .12) / .23) * (.27 + 1.3 * cloud);
-        const sheet = bank * (1 - THREE.MathUtils.smoothstep(edge, -.02, .040));
-        const litEdge = shelf * gaussian((edge - .013) / .046) * (.46 + .80 * filaments + .34 * seams);
-        const tendrils = shelf * gaussian((edge - .075 - .16 * folds) / .052)
-          * THREE.MathUtils.smoothstep(.68 * seams + .32 * wisps, .49, .67);
-        const darkStreaks = bank * THREE.MathUtils.smoothstep(.72 * seams + .28 * wisps, .48, .69);
-        const rim = gaussian((radius - .83 - swell * .40) / .14) * (.14 + filaments * .34);
-        const shadow = Math.max(darkStreaks, wall * front * Math.max(0, .6 * (folds - .5)));
-        const offset = (iy * width + ix) * 4;
-
-        // Integrate each slab once. RGB stores its light, and alpha stores its extinction.
-        const boundary = 1 - smoothstep(Math.max(Math.abs(x) / 2.65, Math.abs(y) / 1.72), .88, 1);
-        const step = boundary / depth;
-        const dust = Math.min(1, (outerCloud + .75 * sheet) * fade);
-        const gas = Math.min(1, blue * fade);
-        const ridge = Math.min(1, (rim + litEdge + .76 * tendrils) * fade);
-        const soot = Math.min(1, shadow * fade);
-        const remaining = 1 - integrated[offset + 3];
-        const copper = dust * (1 - .82 * soot) * 5.7;
-        const copperTone = smoothstep(x, -.5, 1.4);
-        const cool = gas * 3.2;
-        const coolTone = Math.min(1, gas * 1.35);
-        const glow = ridge * ridge * 10;
-        const glowTone = smoothstep(x, -.17, 1.25);
-        integrated[offset] += remaining * step *
-          (copper * (.88 - .03 * copperTone) + cool * (.20 + .34 * coolTone) + glow * (1 - .08 * glowTone));
-        integrated[offset + 1] += remaining * step *
-          (copper * (.48 - .15 * copperTone) + cool * (.33 + .42 * coolTone) + glow * (.71 - .18 * glowTone));
-        integrated[offset + 2] += remaining * step *
-          (copper * .20 + cool * (.63 + .37 * coolTone) + glow * (.38 + .10 * glowTone));
-        integrated[offset + 3] += remaining * (1 - Math.exp(-(dust * 4.65 + gas * .38 + soot * 7) * step));
-      }
-    }
-    if ((iz + 1) % slicesPerLayer === 0) {
-      const destination = Math.floor(iz / slicesPerLayer) * channelsPerLayer;
-      for (let i = 0; i < channelsPerLayer; i += 4) {
-        data[destination + i] = toByte(Math.sqrt(integrated[i] * .5));
-        data[destination + i + 1] = toByte(Math.sqrt(integrated[i + 1] * .5));
-        data[destination + i + 2] = toByte(Math.sqrt(integrated[i + 2] * .5));
-        data[destination + i + 3] = toByte(integrated[i + 3]);
-      }
-      integrated.fill(0);
-    }
-  }
-
-  const volume = new THREE.DataArrayTexture(data, width, height, layerCount);
-  volume.format = THREE.RGBAFormat;
-  volume.minFilter = THREE.LinearFilter;
-  volume.magFilter = THREE.LinearFilter;
-  volume.needsUpdate = true;
-  return volume;
-}
 
 function makeStars(
   count: number,
   random: () => number,
-  cloudUniforms: { uVolume: { value: THREE.DataArrayTexture }; uCloudCenter: { value: THREE.Vector3 }; uObserver: { value: THREE.Vector3 } },
+  cloudUniforms: { uVolume: { value: THREE.Texture }; uCloudCenter: { value: THREE.Vector3 }; uObserver: { value: THREE.Vector3 }; uSunDirection: { value: THREE.Vector3 } },
   resolution: THREE.Vector2,
 ) {
   const positions = new Float32Array(count * 3);
@@ -206,6 +93,7 @@ function makeStars(
     `,
     fragmentShader: /* glsl */`
       ${cloudSampling}
+      uniform vec3 uSunDirection;
       varying vec3 vTint;
       varying float vLuminosity;
       varying vec3 vWorldPosition;
@@ -220,6 +108,7 @@ function makeStars(
           * smoothstep(.42, .73, vLuminosity) * .27;
         float transmission = 1.0;
         vec3 starRay = vWorldPosition - uObserver;
+        float sunlight = smoothstep(.997, .9998, dot(normalize(starRay), uSunDirection));
         float starDepth = -starRay.z;
         // Sample only the dust between the eye and this particular star.
         if (starDepth > layerDistance(0) - .5 * layerThickness) {
@@ -232,7 +121,7 @@ function makeStars(
           }
         }
         float edge = 1.0 - smoothstep(.72, 1.0, radius);
-        outputColor = vec4(vTint, (core + halo + spikes) * edge * transmission);
+        outputColor = vec4(vTint, (core + halo + spikes) * edge * transmission * (1.0 - sunlight));
       }
     `,
   });
@@ -245,20 +134,35 @@ export function createNebula(
   mobile: boolean,
   center: THREE.Vector3,
   random: () => number,
+  sunlight: THREE.Vector3,
 ) {
-  const volume = makeVolumeLayers();
+  let dirty = true;
+  let disposed = false;
+  const emptyVolume = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+  emptyVolume.needsUpdate = true;
+  const volume = new THREE.TextureLoader().load('/images/roman-carina-volume.webp', (loaded) => {
+    if (disposed) return;
+    cloudUniforms.uVolume.value = loaded;
+    dirty = true;
+  });
+  volume.flipY = false;
+  volume.generateMipmaps = false;
+  volume.minFilter = THREE.LinearFilter;
+  volume.magFilter = THREE.LinearFilter;
   const target = new THREE.WebGLRenderTarget(1, 1, {
     depthBuffer: false,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
   });
   const cloudUniforms = {
-    uVolume: { value: volume },
+    uVolume: { value: emptyVolume as THREE.Texture },
     uCloudCenter: { value: center.clone().add(new THREE.Vector3(8.2, 0, -68)) },
     uObserver: { value: new THREE.Vector3() },
+    uSunDirection: { value: sunlight },
   };
   const pose = new THREE.Matrix4();
   const projection = new THREE.Vector2();
+  const viewUniforms = { uCameraWorld: { value: pose }, uImagePlane: { value: projection } };
   const resolution = new THREE.Vector2();
   const geometry = new THREE.PlaneGeometry(2, 2);
   const volumeMaterial = new THREE.ShaderMaterial({
@@ -266,17 +170,8 @@ export function createNebula(
     depthTest: false,
     depthWrite: false,
     defines: { LAYER_COUNT: layerCount },
-    uniforms: { ...cloudUniforms, uCameraWorld: { value: pose }, uImagePlane: { value: projection } },
-    vertexShader: /* glsl */`
-      uniform mat4 uCameraWorld;
-      uniform vec2 uImagePlane;
-      varying vec3 vViewingRay;
-
-      void main() {
-        vViewingRay = mat3(uCameraWorld) * vec3(position.xy * uImagePlane, -1.0);
-        gl_Position = vec4(position.xy, 0.0, 1.0);
-      }
-    `,
+    uniforms: { ...cloudUniforms, ...viewUniforms },
+    vertexShader,
     fragmentShader: /* glsl */`
       ${cloudSampling}
       varying vec3 vViewingRay;
@@ -309,14 +204,26 @@ export function createNebula(
   const skyMaterial = new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
-    uniforms: { uGas: { value: target.texture } },
+    uniforms: { ...viewUniforms, uGas: { value: target.texture }, uSunDirection: cloudUniforms.uSunDirection },
     vertexShader,
     fragmentShader: /* glsl */`
       uniform sampler2D uGas;
+      uniform vec3 uSunDirection;
       varying vec2 vUv;
+      varying vec3 vViewingRay;
 
       void main() {
-        gl_FragColor = vec4(texture2D(uGas, vUv).rgb, 1.0);
+        vec3 color = texture2D(uGas, vUv).rgb;
+        vec3 look = normalize(vViewingRay);
+        if (dot(look, uSunDirection) > .992) {
+          float angle = length(cross(look, uSunDirection));
+          float feather = max(.00020, fwidth(angle));
+          const float diskRadius = .0021;
+          float disk = 1.0 - smoothstep(diskRadius - feather * .42, diskRadius + feather * .42, angle);
+          float brilliance = 3.4 * disk + 1.35 * exp(-angle / .006) + .42 * exp(-angle / .022);
+          color = 1.0 - (1.0 - color) * exp(-vec3(1.0, .85, .64) * brilliance);
+        }
+        gl_FragColor = vec4(color, 1.0);
       }
     `,
   });
@@ -329,7 +236,6 @@ export function createNebula(
   stars.renderOrder = -10;
   scene.add(sky, stars);
 
-  let dirty = true;
   return {
     resize(width: number, height: number) {
       renderer.getDrawingBufferSize(resolution);
@@ -352,6 +258,7 @@ export function createNebula(
       dirty = true;
     },
     dispose() {
+      disposed = true;
       scene.remove(sky, stars);
       stars.geometry.dispose();
       stars.material.dispose();
@@ -359,6 +266,7 @@ export function createNebula(
       volumeMaterial.dispose();
       skyMaterial.dispose();
       volume.dispose();
+      emptyVolume.dispose();
       target.dispose();
     },
   };
