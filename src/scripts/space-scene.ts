@@ -284,7 +284,7 @@ export function initSpaceScene(root: HTMLElement) {
       meteor.line.material.opacity = .85 * Math.max(0, 1 - meteor.age / meteor.life);
       if (meteor.age >= meteor.life) { scene.remove(meteor.line); meteor.line.geometry.dispose(); meteor.line.material.dispose(); meteors.splice(index, 1); }
     }
-    nebula.render(scrollSmooth);
+    nebula.render(camera);
     renderer.render(scene, camera);
   };
 
