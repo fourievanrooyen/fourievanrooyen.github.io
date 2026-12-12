@@ -1,5 +1,4 @@
-<div id="space-scene" class="space-scene" aria-hidden="true">
-  <div class="space-fallback"><span></span></div>
+<div id="space-scene" class="space-scene" aria-hidden="true" data-quality="static">
   <canvas data-space-canvas></canvas>
 </div>
 
@@ -9,12 +8,13 @@
     let controller: { destroy(): void } | undefined;
     let loading = false;
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    const reduced = () => document.documentElement.dataset.motion === 'reduced';
     const start = async () => {
-      if (controller || loading || connection?.saveData || document.documentElement.dataset.motion === 'reduced') return;
+      if (controller || loading || connection?.saveData || reduced()) return;
       loading = true;
       try {
         const { initSpaceScene } = await import('@/scripts/space-scene');
-        controller = initSpaceScene(root);
+        if (!reduced()) controller = await initSpaceScene(root);
       } catch {
         root.dataset.quality = 'static';
       } finally {
@@ -26,15 +26,14 @@
     } else {
       setTimeout(() => void start(), 220);
     }
-    addEventListener('fvr:motion', ((event: CustomEvent<{ reduced: boolean }>) => {
-      if (event.detail.reduced) {
+    addEventListener('fvr:motion', () => {
+      if (reduced()) {
         controller?.destroy();
         controller = undefined;
-        root.classList.remove('is-ready');
       } else {
         void start();
       }
-    }) as EventListener);
+    });
   }
 </script>
 
@@ -43,62 +42,27 @@
     position: fixed;
     z-index: 0;
     inset: 0;
-    overflow: hidden;
     pointer-events: none;
-    background:
-      radial-gradient(ellipse at 72% 30%, #263e67 0%, transparent 44%),
-      radial-gradient(ellipse at 90% 62%, #5f3135, transparent 41%),
-      radial-gradient(ellipse at 63% 72%, #4d3b3b, transparent 48%),
-      #070a17;
+    background: #02050b url('/images/orbit-still.webp') center center / cover no-repeat;
   }
-  .space-scene::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background:
-      linear-gradient(90deg, rgba(2,5,11,.82), rgba(2,5,11,.58) 42%, rgba(2,5,11,.16) 74%, rgba(2,5,11,.10)),
-      linear-gradient(180deg, rgba(2,5,11,.61), transparent 23%, transparent 68%, rgba(2,5,11,.55));
+  .space-scene canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    transition: opacity .8s ease;
   }
-  .space-scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.2s ease; }
   .space-scene.is-ready canvas { opacity: 1; }
-  .space-fallback {
-    --planet-radius: min(18.5vmin, 210px);
-    position: absolute;
-    width: calc(2 * var(--planet-radius));
-    aspect-ratio: 1;
-    right: 20%;
-    top: 7%;
-    transition: opacity 1.2s ease;
-  }
-  .space-scene.is-ready .space-fallback { opacity: 0; }
-  .space-fallback::before, .space-fallback::after {
+  .space-scene:not(.is-ready)::after {
     content: '';
     position: absolute;
-    inset: 18% -51%;
-    transform: rotate(22deg);
-    background: radial-gradient(ellipse closest-side,
-      transparent 59%, rgba(159,188,200,.11) 64%, rgba(220,194,159,.33) 72%,
-      rgba(180,154,128,.42) 78%, transparent 81% 84%, rgba(201,180,156,.35) 88%,
-      rgba(126,160,177,.23) 95%, transparent 99%);
-  }
-  .space-fallback span {
-    position: absolute;
-    z-index: 1;
     inset: 0;
-    border-radius: 50%;
-    background: radial-gradient(circle at 29% 25%, #7d9fb5, #25485a 33%, #0a1b2d 56%, #040914 74%);
-    box-shadow: inset -32px -30px 55px #010208, inset 1px 2px 9px rgba(159,227,255,.34), -5px -8px 34px rgba(88,177,226,.19);
+    background: linear-gradient(90deg, #02050b88, #02050b33 65%);
   }
-  .space-fallback::after {
-    z-index: 2;
-    clip-path: inset(50% 0 0);
-    mask-image: radial-gradient(circle, #000 calc(var(--planet-radius) - 1px), transparent calc(var(--planet-radius) + 1px));
-  }
-  :global(html[data-motion='reduced']) .space-scene canvas { display: none; }
-  :global(html[data-motion='reduced']) .space-fallback { transition: none; }
-  :global(html[data-motion='reduced'] .hero-orbit-hint) { display: none; }
-  @media (max-width: 720px) {
-    .space-scene::after { background: linear-gradient(180deg, rgba(2,5,11,.78), rgba(2,5,11,.65) 45%, rgba(2,5,11,.76)); }
-    .space-fallback { --planet-radius: 24vmin; right: -8%; top: 13%; }
+  :global(body:has(.is-scrolled)) .space-scene:not(.is-ready)::after { background: #02050ba8; }
+  html[data-motion='reduced'] .space-scene canvas { display: none; }
+  @media (max-aspect-ratio: 1/1) {
+    .space-scene { background-image: url('/images/orbit-portrait.webp'); }
+    .space-scene:not(.is-ready)::after { background: #02050b88; }
   }
 </style>
