@@ -1,0 +1,20 @@
+Orbital background imagery
+
+Earth surface and clouds
+NASA Goddard Space Flight Center, Blue Marble. Reto Stöckli, with enhancements by Robert Simmon.
+https://eoimages.gsfc.nasa.gov/images/imagerecords/57000/57730/land_ocean_ice_2048.jpg
+https://eoimages.gsfc.nasa.gov/images/imagerecords/57000/57747/cloud_combined_2048.jpg
+
+Earth at night
+NASA Earth Observatory, Black Marble 2016. Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA Goddard Space Flight Center.
+https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_01deg_gray.jpg
+Earth map copies and processing notes
+https://github.com/Depal-Jakub/orbital-bloom/blob/main/ASSET_INVENTORY.md
+
+Moon color and elevation
+NASA's Scientific Visualization Studio, CGI Moon Kit. Ernie Wright, Noah Petro, LRO/LROC and LOLA instrument teams.
+https://svs.gsfc.nasa.gov/4720/
+Lunar map copies and processing notes
+https://github.com/MaxwellLee/physics-lab/blob/main/assets/textures/SOURCES.md
+
+The maps are compressed for the web. The star field, lighting, orbital motion and viewing geometry are artistic renderings. The stills show frames of the same scene.
