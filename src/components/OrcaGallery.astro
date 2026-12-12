@@ -1,0 +1,282 @@
+---
+const photoPrefix = '/images/orca-gallery-';
+const photos = [
+  {
+    file: 'assembled-aircraft',
+    caption: 'Assembled ORCA prototype',
+    alt: 'Overhead view of the assembled ORCA on a workbench, with the winglets, V-tail, and open avionics bay visible.',
+    width: 1280, height: 960, previewWidth: 640, position: '50% 50%',
+  },
+  {
+    file: 'fuselage-print',
+    caption: '3D-printed fuselage section',
+    alt: 'An ORCA fuselage section on the printer bed with temporary supports surrounding the access opening.',
+    width: 900, height: 1200, previewWidth: 480, position: '50% 47%',
+  },
+  {
+    file: 'tilt-motor',
+    caption: 'Forward tilt motor',
+    alt: 'Close-up of a forward motor and its printed pivoting mount at the wing.',
+    width: 900, height: 1200, previewWidth: 480, position: '50% 74%',
+  },
+  {
+    file: 'avionics-bay',
+    caption: 'Avionics bay',
+    alt: 'The open avionics bay showing the mounted flight electronics, cables, and labeled connectors.',
+    width: 900, height: 1200, previewWidth: 480, position: '50% 58%',
+  },
+  {
+    file: 'thrust-test',
+    caption: 'Thrust test stand',
+    alt: 'A motor test fixture on a workbench beside a scale and laptops used during bench testing.',
+    width: 1200, height: 900, previewWidth: 640, position: '59% 45%',
+  },
+];
+---
+
+<section id="prototype-gallery" class="case-section orca-gallery" aria-labelledby="orca-gallery-title">
+  <div class="page-width">
+    <header class="gallery-heading">
+      <h2 id="orca-gallery-title">Prototype gallery</h2>
+    </header>
+    <div class="gallery-grid">
+      {photos.map((photo, index) => (
+        <figure class:list={['gallery-card', { 'gallery-featured': index === 0 }]}>
+          <a
+            class="gallery-photo"
+            href={`${photoPrefix}${photo.file}.webp`}
+            aria-label={`Enlarge ${photo.caption}`}
+            data-gallery-photo
+            data-caption={photo.caption}
+          >
+            <img
+              src={`${photoPrefix}${photo.file}.webp`}
+              srcset={`${photoPrefix}${photo.file}-small.webp ${photo.previewWidth}w, ${photoPrefix}${photo.file}.webp ${photo.width}w`}
+              sizes={index === 0
+                ? '(max-width: 880px) calc(100vw - 40px), (max-width: 1280px) 50vw, 620px'
+                : '(max-width: 880px) 50vw, (max-width: 1280px) 24vw, 310px'}
+              alt={photo.alt}
+              width={photo.width}
+              height={photo.height}
+              loading="lazy"
+              decoding="async"
+              style={`object-position: ${photo.position}`}
+            />
+            <span class="gallery-expand" aria-hidden="true">↗</span>
+          </a>
+          <figcaption>{photo.caption}</figcaption>
+        </figure>
+      ))}
+    </div>
+  </div>
+
+  <dialog class="gallery-viewer" aria-labelledby="orca-photo-caption">
+    <div class="viewer-toolbar">
+      <p class="viewer-count" aria-live="polite"></p>
+      <button class="viewer-button" type="button" data-gallery-close autofocus>Close <span aria-hidden="true">×</span></button>
+    </div>
+    <figure class="viewer-figure">
+      <img alt="" />
+      <figcaption id="orca-photo-caption" aria-live="polite"></figcaption>
+    </figure>
+    <div class="viewer-controls" role="group" aria-label="Photo navigation">
+      <button class="viewer-button" type="button" data-gallery-prev><span aria-hidden="true">←</span> Previous</button>
+      <button class="viewer-button" type="button" data-gallery-next>Next <span aria-hidden="true">→</span></button>
+    </div>
+  </dialog>
+</section>
+
+<script>
+  const gallery = document.getElementById('prototype-gallery');
+  const viewer = gallery?.querySelector('dialog');
+  const image = viewer?.querySelector('img');
+  const caption = viewer?.querySelector('figcaption');
+  const count = viewer?.querySelector('.viewer-count');
+
+  if (gallery && viewer && image && caption && count && typeof viewer.showModal === 'function') {
+    const photos = Array.from(gallery.querySelectorAll<HTMLAnchorElement>('[data-gallery-photo]'));
+    let currentIndex = 0;
+    let opener: HTMLAnchorElement | undefined;
+
+    const showPhoto = (index: number) => {
+      currentIndex = (index + photos.length) % photos.length;
+      const photo = photos[currentIndex];
+      image.src = photo.href;
+      image.alt = photo.querySelector('img')?.alt ?? '';
+      caption.textContent = photo.dataset.caption ?? '';
+      count.textContent = `${currentIndex + 1} / ${photos.length}`;
+    };
+
+    photos.forEach((photo, index) => {
+      photo.addEventListener('click', (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        opener = photo;
+        showPhoto(index);
+        viewer.showModal();
+      });
+    });
+    viewer.querySelector('[data-gallery-close]')?.addEventListener('click', () => viewer.close());
+    viewer.querySelector('[data-gallery-prev]')?.addEventListener('click', () => showPhoto(currentIndex - 1));
+    viewer.querySelector('[data-gallery-next]')?.addEventListener('click', () => showPhoto(currentIndex + 1));
+    viewer.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        showPhoto(currentIndex + (event.key === 'ArrowRight' ? 1 : -1));
+      }
+    });
+    viewer.addEventListener('click', (event) => {
+      if (event.target === viewer) viewer.close();
+    });
+    viewer.addEventListener('close', () => opener?.focus({ preventScroll: true }));
+  }
+</script>
+
+<style>
+  .orca-gallery {
+    border-block: 1px solid var(--line);
+    background: var(--glass);
+  }
+  .gallery-heading {
+    margin-bottom: clamp(20px, 4vw, 44px);
+  }
+  .gallery-heading h2 {
+    margin: 0;
+    font-size: clamp(2rem, 5vw, 4rem);
+    line-height: 1;
+    letter-spacing: -.05em;
+  }
+  .gallery-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2.08fr) repeat(2, minmax(0, 1fr));
+    gap: clamp(10px, 1.5vw, 20px);
+  }
+  .gallery-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin: 0;
+    border: 1px solid var(--line);
+    background: var(--glass-heavy);
+  }
+  .gallery-featured {
+    grid-row: span 2;
+  }
+  .gallery-photo {
+    position: relative;
+    display: block;
+    flex: 1;
+    aspect-ratio: 3 / 2;
+    overflow: hidden;
+    background: var(--navy);
+  }
+  .gallery-featured .gallery-photo {
+    aspect-ratio: auto;
+  }
+  .gallery-photo img {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .gallery-expand {
+    position: absolute;
+    top: 9px;
+    right: 9px;
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border: 1px solid var(--line-bright);
+    color: var(--white);
+    background: var(--glass-heavy);
+    font: 500 1rem/1 var(--mono);
+  }
+  .gallery-photo:hover .gallery-expand,
+  .gallery-photo:focus-visible .gallery-expand {
+    border-color: var(--cyan);
+    color: var(--cyan-soft);
+  }
+  .gallery-photo:focus-visible {
+    z-index: 1;
+  }
+  .gallery-card figcaption {
+    padding: 12px 14px;
+    color: var(--muted-strong);
+    font-size: .9rem;
+    line-height: 1.4;
+  }
+  .gallery-viewer {
+    width: min(1060px, calc(100% - 24px));
+    max-width: none;
+    max-height: calc(100% - 24px);
+    padding: 0;
+    border: 1px solid var(--line-bright);
+    color: var(--white);
+    background: var(--void-soft);
+    box-shadow: var(--shadow);
+  }
+  .gallery-viewer::backdrop {
+    background: rgba(2, 5, 11, .86);
+  }
+  .viewer-toolbar,
+  .viewer-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+  }
+  .viewer-count {
+    margin: 0;
+    color: var(--muted-strong);
+    font: 500 .75rem/1 var(--mono);
+  }
+  .viewer-button {
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    color: var(--cyan-soft);
+    background: var(--navy);
+    cursor: pointer;
+  }
+  .viewer-button:hover {
+    border-color: var(--cyan);
+  }
+  .viewer-figure {
+    margin: 0;
+  }
+  .viewer-figure img {
+    display: block;
+    width: 100%;
+    height: min(63vh, 720px);
+    object-fit: contain;
+    background: var(--void);
+  }
+  .viewer-figure figcaption {
+    padding: 12px 16px 4px;
+    text-align: center;
+    color: var(--muted-strong);
+  }
+  @media (max-width: 880px) {
+    .gallery-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .gallery-photo {
+      flex: none;
+    }
+    .gallery-featured {
+      grid-column: 1 / -1;
+      grid-row: auto;
+    }
+    .gallery-featured .gallery-photo {
+      aspect-ratio: 4 / 3;
+    }
+  }
+  @media (max-width: 460px) {
+    .gallery-card figcaption {
+      padding: 9px;
+      font-size: .82rem;
+    }
+  }
+</style>
