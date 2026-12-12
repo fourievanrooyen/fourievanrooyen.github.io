@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '@/layouts/BaseLayout.astro';
+import OrcaGallery from '@/components/OrcaGallery.astro';
 import ResponsiveImage from '@/components/ResponsiveImage.astro';
 import { featuredMissions, site, type Mission } from '@/data/site';
 
@@ -40,6 +41,7 @@ const schema = {
               </a>
             ))}
             <a class="button" href="#mission-analysis">Review analysis <span aria-hidden="true">↓</span></a>
+            {mission.slug === 'orca' && <a class="button" href="#prototype-gallery">View photos <span aria-hidden="true">↓</span></a>}
           </div>
         </div>
 
@@ -91,6 +93,8 @@ const schema = {
         </div>
       </div>
     </section>
+
+    {mission.slug === 'orca' && <OrcaGallery />}
 
     <section class="case-section" aria-labelledby="results-title">
       <div class="page-width case-grid">
