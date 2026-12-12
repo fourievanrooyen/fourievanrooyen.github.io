@@ -4,6 +4,7 @@ import * as THREE from 'three';
 // Orthographic ray/sphere intersections keep the horizon smooth even up close.
 // Surface maps are sampled in display space, with lighting applied before the
 // final atmospheric glow. Distances in the scene are in units of viewport height.
+const solarRadius = 0.007;
 const orbitShader = /* glsl */ `
   uniform sampler2D skyMap, landMap, lightMap, weatherMap, lunarMap, elevationMap;
   uniform vec3 earth, moon, lightDir;
@@ -119,9 +120,10 @@ const orbitShader = /* glsl */ `
     if (limb < pixel) {
       color = mix(terrestrialSurface(q,d), color, smoothstep(-pixel,pixel,limb));
     }
-    // Warm diffraction at the limb, fading as the sun slips behind Earth.
+    // Earth masks the solar disc. Lens flare depends on how much of it is visible.
     if (glare>.001 && d<.72) {
-      float core = 1.-smoothstep(.005,.009,d);
+      float core = (1.-smoothstep(${solarRadius}-pixel,${solarRadius}+pixel,d))
+                 * smoothstep(-pixel,pixel,limb);
       float glow = exp(-d*7.)*.22 + exp(-d*30.)*.53 + exp(-d*104.)*1.18;
       float ray = exp(-abs(delta.y)*370.-abs(delta.x)*11.);
       float angle = atan(delta.y,delta.x);
@@ -270,7 +272,9 @@ export async function initSpaceScene(root: HTMLElement) {
     lost = false;
   let slowFrames = 0;
   const intro = document.querySelector<HTMLElement>('.hero-deck');
-  let horizon = 0.51;
+  let horizon = 0.51,
+    openingX = 0,
+    openingRadius = 1;
   function frameHorizon() {
     // Reserve the gap below the introduction for the sunrise on narrow screens.
     // Offset measurements ignore the entrance transform on the text.
@@ -284,6 +288,15 @@ export async function initSpaceScene(root: HTMLElement) {
     } else {
       horizon = 1 - 115 / height;
     }
+    // Compose the sunrise once per layout. The Sun has no parallax from the
+    // pointer or Earth's orbit, so only the foreground moves across it.
+    const aspect = width / height;
+    const narrow = width <= 880;
+    openingX = (narrow ? 1.17 : 1.03) * aspect;
+    openingRadius = narrow ? 1.16 * aspect : clamp(0.95 * aspect, 1.02, 2.6);
+    const sunX = (narrow ? 0.85 : 0.595) * aspect;
+    const rise = Math.sqrt(Math.max(0, (openingRadius + solarRadius) ** 2 - (sunX - openingX) ** 2));
+    u.sun.value.set(sunX, Math.max(0.06, horizon - openingRadius + rise));
   }
   function updateScroll() {
     const range = Math.max(1, document.documentElement.scrollHeight - height);
@@ -324,26 +337,28 @@ export async function initSpaceScene(root: HTMLElement) {
     const orbit = progress * Math.PI * 2;
     const drift = time * 0.077;
     const side = Math.cos(orbit);
-    const near = lerp(clamp(0.95 * aspect, 1.02, 2.6), 1.16 * aspect, portrait);
     // Pull back from the opening sunrise into one orbit along Earth's limb.
     // Interpolate the altitude of the horizon separately so it stays in view.
     const radius = Math.min(1.26, aspect * 0.87) * (0.93 + 0.09 * Math.cos(orbit * 2));
-    const r = lerp(near, radius, travel);
-    const center = 1.03 + 0.14 * portrait;
-    const cx = aspect * lerp(center, 0.5 + 0.48 * side, travel) + offset.x * 0.035 + 0.016 * Math.sin(drift);
+    const r = lerp(openingRadius, radius, travel);
+    const parallax = lerp(0.1, 1, travel);
+    const cx =
+      lerp(openingX, aspect * (0.5 + 0.48 * side), travel) +
+      parallax * (offset.x * 0.035 + 0.016 * Math.sin(drift));
     const altitude = 0.54 + 0.12 * Math.cos(orbit * 2) + 0.09 * Math.sin(orbit * 2);
-    const cy = lerp(horizon, altitude, travel) - r + offset.y * 0.034 + 0.012 * Math.sin(drift * 1.4);
-    const sunX = lerp(0.595, 0.85, portrait) * aspect;
-    const sunrise = Math.asin(clamp((sunX - aspect * center) / near, -0.82, 0.12));
-    const angle =
-      lerp(sunrise, -0.58 * side + 0.13 * Math.sin(orbit), travel) + 0.032 * Math.sin(drift * 0.82);
-    const sx = Math.sin(angle),
-      sy = Math.cos(angle);
-    const separation = 0.003 + 0.012 * Math.sin(time * 0.14);
+    const cy =
+      lerp(horizon, altitude, travel) - r + parallax * (offset.y * 0.034 + 0.012 * Math.sin(drift * 1.4));
     u.earth.value.set(cx, cy, r);
-    u.sun.value.set(cx + (r + separation) * sx, cy + (r + separation) * sy);
-    u.glare.value = lerp(1, 0.58, travel) * (0.84 + 0.15 * Math.sin(time * 0.14)) * (1 - 0.36 * portrait);
-    u.lightDir.value.set(sx, sy, lerp(-1.18, -0.8 + 0.4 * Math.sin(orbit), travel)).normalize();
+
+    // Signed distance of the fixed Sun from the moving horizon. Once the
+    // entire disc is hidden there is no direct light reaching the camera.
+    const dx = u.sun.value.x - cx,
+      dy = u.sun.value.y - cy;
+    const clearance = Math.hypot(dx, dy) - r;
+    const visible = smoothstep(clearance, -solarRadius, solarRadius);
+    const bloom = 1 - smoothstep(clearance, 0.01, 0.12) * 0.52;
+    u.glare.value = visible * bloom * 0.89 * (1 - 0.36 * portrait);
+    u.lightDir.value.set(dx, dy, -r * lerp(1.18, 0.86, travel)).normalize();
     u.moon.value.set(
       aspect * lerp(lerp(0.618, intro ? 0.866 : 0.18, portrait), 0.5 - 0.36 * side, travel) +
         0.015 * Math.sin(drift * 0.65) +
@@ -353,10 +368,7 @@ export async function initSpaceScene(root: HTMLElement) {
         offset.y * 0.015,
       lerp(0.066, Math.min(0.074 * aspect, 38 / height), portrait) * (1 - 0.27 * travel),
     );
-    u.starOffset.value.set(
-      0.033 * Math.sin(orbit) + 0.016 * Math.sin(drift * 0.42) - offset.x * 0.009,
-      0.046 * progress + 0.009 * Math.sin(drift * 0.58) - offset.y * 0.009,
-    );
+    u.starOffset.value.set(0.002 * Math.sin(orbit), 0.003 * progress);
     u.turn.value = 0.246 - time * 0.0034 - progress * 0.94;
     u.tilt.value = -0.32 + 0.24 * Math.sin(orbit);
     u.time.value = time;
