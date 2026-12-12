@@ -1,6 +1,4 @@
 import * as THREE from 'three';
-import { createNebula } from './nebula';
-import { createPlanetSystem } from './planet-system';
 
 // Public imagery credits and original source links are in /images/orbit-credits.txt.
 // Orthographic ray/sphere intersections keep the horizon smooth even up close.
@@ -10,7 +8,7 @@ const orbitShader = /* glsl */ `
   uniform sampler2D skyMap, landMap, lightMap, weatherMap, lunarMap, elevationMap;
   uniform vec3 earth, moon, lightDir;
   uniform vec2 viewport, starOffset, sun, streak;
-  uniform float time, turn, tilt, scroll, glare, streakAlpha, passage, blend;
+  uniform float time, turn, tilt, scroll, glare, streakAlpha, passage;
   varying vec2 vUv;
   const float PI = 3.141592653589793;
 
@@ -95,15 +93,6 @@ const orbitShader = /* glsl */ `
 
   void main() {
     vec2 p = vUv * vec2(viewport.x/viewport.y,1.);
-    // The outer scene is already in the framebuffer. Once we leave Earth,
-    // only apply the reading scrim and occasional streak over that scene.
-    vec3 tint = vec3(.006,.014,.032);
-    float shade = .62+.065*(1.-smoothstep(.05,.7,vUv.x))-.12*smoothstep(.85,1.,vUv.x);
-    if (blend >= 1.) {
-      if(streakAlpha>0.) tint += meteor(p)*.88;
-      gl_FragColor = vec4(tint,shade);
-      return;
-    }
     vec2 q = (p-earth.xy)/earth.z;
     vec2 lunar = (p-moon.xy)/moon.z;
     float limb = (length(q)-1.)*earth.z;
@@ -142,8 +131,11 @@ const orbitShader = /* glsl */ `
     }
     float grain = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
     float underCopy = (1.-smoothstep(.22,.67,vUv.x))*smoothstep(.08,.42,vUv.y);
-    float veil = mix(.98-.55*underCopy,.39,passage);
-    gl_FragColor = vec4(mix(color*veil,tint,blend)+(grain-.5)/255.,mix(1.,shade,blend));
+    // Compress the brightest highlights behind copy, keeping the blue rim at the edges.
+    float margin = smoothstep(.33,.5,abs(vUv.x-.5));
+    vec3 subdued = color * mix(.62,.88,margin) / (1. + color*1.12);
+    color = mix(color*(.98-.55*underCopy),subdued,passage);
+    gl_FragColor = vec4(color+(grain-.5)/255.,1.);
   }
 `;
 
@@ -169,7 +161,7 @@ function makeStars(uniforms: Record<string, THREE.IUniform>) {
     vertexShader: `
       uniform vec2 viewport, starOffset;
       uniform vec3 moon, earth;
-      uniform float time, passage, blend;
+      uniform float time, passage;
       varying float mag, intensity;
       void main() {
         vec2 clip = position.xy - starOffset*1.38;
@@ -177,7 +169,7 @@ function makeStars(uniforms: Record<string, THREE.IUniform>) {
         float visible = step(earth.z,length(p-earth.xy))*step(moon.z,length(p-moon.xy));
         mag = pow(position.z,7.);
         intensity = visible*(.48+.44*mag+.14*sin(time*(.55+position.z)+position.x*140.));
-        intensity *= (1.-blend) * (.7+.3*smoothstep(-.6,.26,clip.x));
+        intensity *= (1.-.28*passage) * (.7+.3*smoothstep(-.6,.26,clip.x));
         gl_Position = vec4(clip,0.,1.);
         gl_PointSize = (4.+mag*16.)*clamp(viewport.y/880.,.8,1.7);
       }
@@ -194,56 +186,6 @@ function makeStars(uniforms: Record<string, THREE.IUniform>) {
     `,
   });
   return new THREE.Points(geometry, material);
-}
-
-// Use a single WebGL context for the near-Earth view and the full Saturn orbit.
-// The camera looks across the ring plane, then climbs to reveal the ring shadows.
-function outerOrbit(renderer: THREE.WebGLRenderer, compact: boolean) {
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 225);
-  const center = new THREE.Vector3(compact ? 6.25 : 8, compact ? 3.4 : 5.55, -18.2);
-  const sun = new THREE.Vector3(-0.56, 0.31, 0.76).normalize();
-  let seed = 20261210;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const nebula = createNebula(scene, renderer, compact, center, random, sun);
-  const planets = createPlanetSystem(scene, renderer, compact, sun);
-  return {
-    resize(width: number, height: number) {
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      nebula.resize(width, height);
-    },
-    render(turn: number, time: number, pointer: THREE.Vector2) {
-      const phase = turn * Math.PI * 2;
-      const bearing = phase - 0.69 + pointer.x * 0.052;
-      const elevation = 0.18 + 0.36 * Math.sin(phase * 1.65 - 0.5) + pointer.y * 0.045;
-      const radius = 17.8 + 4.7 * Math.cos(phase * 2 + 0.7);
-      const reach = radius * Math.cos(elevation);
-      camera.position
-        .set(reach * Math.sin(bearing), radius * Math.sin(elevation), reach * Math.cos(bearing))
-        .add(center);
-      camera.lookAt(center);
-      // Keep the bright planetary disk mostly toward the sides of the copy.
-      camera.rotateY(Math.atan(Math.min(0.55, camera.aspect * 0.28) * Math.cos(phase - 0.57)));
-      camera.rotateX(-0.17 * Math.cos(phase * 2 - 1.2));
-      camera.updateMatrixWorld();
-      planets.update(camera, time);
-      nebula.render(camera);
-      renderer.render(scene, camera);
-    },
-    invalidate: nebula.invalidate,
-    dispose() {
-      nebula.dispose();
-      planets.disposeTextures();
-      scene.traverse((object) => {
-        if (object instanceof THREE.Mesh) {
-          object.geometry.dispose();
-          const materials = Array.isArray(object.material) ? object.material : [object.material];
-          for (const material of materials) material.dispose();
-        }
-      });
-    },
-  };
 }
 
 export async function initSpaceScene(root: HTMLElement) {
@@ -273,9 +215,6 @@ export async function initSpaceScene(root: HTMLElement) {
     powerPreference: 'low-power',
   });
   const scene = new THREE.Scene();
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
-  let outer: ReturnType<typeof outerOrbit> | undefined;
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
   camera.position.z = 1;
   const u = {
@@ -299,13 +238,11 @@ export async function initSpaceScene(root: HTMLElement) {
     scroll: { value: 0 },
     glare: { value: 0 },
     passage: { value: 0 },
-    blend: { value: 0 },
   };
   const backdrop = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
     new THREE.ShaderMaterial({
       uniforms: u,
-      transparent: true,
       depthWrite: false,
       depthTest: false,
       vertexShader: 'varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.,1.);}',
@@ -358,7 +295,6 @@ export async function initSpaceScene(root: HTMLElement) {
     const ratio = Math.min(devicePixelRatio, 1.65, Math.sqrt(limit / (width * height))) * scale;
     renderer.setSize(Math.round(width * ratio), Math.round(height * ratio), false);
     renderer.getDrawingBufferSize(u.viewport.value);
-    outer?.resize(width, height);
   }
   function resize() {
     width = Math.max(1, root.clientWidth);
@@ -389,30 +325,30 @@ export async function initSpaceScene(root: HTMLElement) {
     const drift = time * 0.077;
     const side = Math.cos(orbit);
     const near = lerp(clamp(0.95 * aspect, 1.02, 2.6), 1.16 * aspect, portrait);
-    const r = lerp(near, (0.38 + 0.29 * side * side) * lerp(1, 0.69, portrait), travel);
+    // Pull back from the opening sunrise into one orbit along Earth's limb.
+    // Interpolate the altitude of the horizon separately so it stays in view.
+    const radius = Math.min(1.26, aspect * 0.87) * (0.93 + 0.09 * Math.cos(orbit * 2));
+    const r = lerp(near, radius, travel);
     const center = 1.03 + 0.14 * portrait;
-    const cx = aspect * lerp(center, 0.5 + 0.52 * side, travel) + offset.x * 0.035 + 0.016 * Math.sin(drift);
-    const cy =
-      lerp(horizon - near, 0.49 + 0.43 * Math.sin(orbit * 2), travel) +
-      offset.y * 0.034 +
-      0.012 * Math.sin(drift * 1.4);
+    const cx = aspect * lerp(center, 0.5 + 0.48 * side, travel) + offset.x * 0.035 + 0.016 * Math.sin(drift);
+    const altitude = 0.54 + 0.12 * Math.cos(orbit * 2) + 0.09 * Math.sin(orbit * 2);
+    const cy = lerp(horizon, altitude, travel) - r + offset.y * 0.034 + 0.012 * Math.sin(drift * 1.4);
     const sunX = lerp(0.595, 0.85, portrait) * aspect;
+    const sunrise = Math.asin(clamp((sunX - aspect * center) / near, -0.82, 0.12));
     const angle =
-      Math.asin(clamp((sunX - aspect * center) / near, -0.82, 0.12)) +
-      0.032 * Math.sin(drift * 0.82) -
-      progress * 0.84;
+      lerp(sunrise, -0.58 * side + 0.13 * Math.sin(orbit), travel) + 0.032 * Math.sin(drift * 0.82);
     const sx = Math.sin(angle),
       sy = Math.cos(angle);
-    const separation = 0.003 + 0.012 * Math.sin(time * 0.14) - travel * 0.11;
+    const separation = 0.003 + 0.012 * Math.sin(time * 0.14);
     u.earth.value.set(cx, cy, r);
     u.sun.value.set(cx + (r + separation) * sx, cy + (r + separation) * sy);
-    u.glare.value = (1 - travel) * (0.84 + 0.15 * Math.sin(time * 0.14)) * (1 - 0.36 * portrait);
-    u.lightDir.value.set(sx, sy, -1.18 + 0.82 * Math.sin(orbit)).normalize();
+    u.glare.value = lerp(1, 0.58, travel) * (0.84 + 0.15 * Math.sin(time * 0.14)) * (1 - 0.36 * portrait);
+    u.lightDir.value.set(sx, sy, lerp(-1.18, -0.8 + 0.4 * Math.sin(orbit), travel)).normalize();
     u.moon.value.set(
-      aspect * lerp(lerp(0.618, intro ? 0.866 : 0.18, portrait), 0.5 - 0.44 * side, travel) +
+      aspect * lerp(lerp(0.618, intro ? 0.866 : 0.18, portrait), 0.5 - 0.36 * side, travel) +
         0.015 * Math.sin(drift * 0.65) +
         offset.x * 0.018,
-      lerp(portrait ? 1 - 137 / height : 0.784, 0.71 - 0.17 * Math.sin(orbit), travel) +
+      lerp(portrait ? 1 - 137 / height : 0.784, 0.79 + 0.055 * Math.sin(orbit), travel) +
         0.012 * Math.sin(drift * 0.81) +
         offset.y * 0.015,
       lerp(0.066, Math.min(0.074 * aspect, 38 / height), portrait) * (1 - 0.27 * travel),
@@ -422,11 +358,10 @@ export async function initSpaceScene(root: HTMLElement) {
       0.046 * progress + 0.009 * Math.sin(drift * 0.58) - offset.y * 0.009,
     );
     u.turn.value = 0.246 - time * 0.0034 - progress * 0.94;
-    u.tilt.value = -0.32 + orbit * 0.56;
+    u.tilt.value = -0.32 + 0.24 * Math.sin(orbit);
     u.time.value = time;
     u.scroll.value = progress;
     u.passage.value = smoothstep(distance, 0, portrait ? 0.33 : 0.66);
-    u.blend.value = smoothstep(distance, 0.22, 0.96);
 
     // One brief, tapered streak per pass, with different entry points.
     const cycle = (time + 6.6) / 10.7;
@@ -434,16 +369,7 @@ export async function initSpaceScene(root: HTMLElement) {
     u.streakAlpha.value = age < 1.4 ? 0.81 * Math.sin((age * Math.PI) / 1.4) : 0;
     const start = Math.sin(Math.floor(cycle) * 47.19) * 0.3 + 0.39;
     u.streak.value.set(aspect * start + age * 0.43, 0.97 - age * 0.208);
-    if (!outer && exit > 0.01) {
-      outer = outerOrbit(renderer, mobile);
-      outer.resize(width, height);
-    }
-    const showOrbit = outer && u.blend.value > 0;
-    if (showOrbit) outer?.render(progress, time, offset);
-    stars.visible = u.blend.value < 1;
-    renderer.autoClear = !showOrbit;
     renderer.render(scene, camera);
-    renderer.autoClear = true;
   }
 
   function tick(now: number) {
@@ -475,7 +401,6 @@ export async function initSpaceScene(root: HTMLElement) {
   }
   function restored() {
     lost = false;
-    outer?.invalidate();
     resize();
     render(0);
     root.classList.add('is-ready');
@@ -500,7 +425,6 @@ export async function initSpaceScene(root: HTMLElement) {
     destroy() {
       cancelAnimationFrame(frame);
       observer.disconnect();
-      outer?.dispose();
       removeEventListener('scroll', updateScroll);
       removeEventListener('resize', resize);
       removeEventListener('pointermove', move);
